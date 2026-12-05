@@ -140,6 +140,20 @@ weocode update --force   # reinstall even when already current
 
 The updater packs the latest release from GitHub and installs it with `npm install -g`; restart weocode after it finishes. If the version check is unavailable, `/update` and `weocode update` still try to install the latest release directly. Set `WEOCODE_REPO` and `WEOCODE_REF` to update from a fork or another branch.
 
+### Upgrading from 0.1.0
+
+`0.1.0` predates `/update` and `weocode update`, so it cannot update itself. Re-run the installer once:
+
+```powershell
+irm https://raw.githubusercontent.com/fumaz0/weocode/main/install.ps1 | iex
+```
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/fumaz0/weocode/main/install.sh | bash
+```
+
+The installer replaces the global package and keeps your config and sessions in `~/.weocode`. After that, check `weocode --version` and use `/update` or `weocode update` for future releases.
+
 ## Providers
 
 | Provider | Default endpoint | Built-in fallback models |
