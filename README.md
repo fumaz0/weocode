@@ -43,7 +43,7 @@ curl -fsSL https://raw.githubusercontent.com/fumaz0/weocode/main/install.sh | ba
 irm https://raw.githubusercontent.com/fumaz0/weocode/main/install.ps1 | iex
 ```
 
-The installer builds the package from the GitHub repository. Set `WEOCODE_REPO=owner/repo` to install from a fork or another branch with `WEOCODE_REF`. Set `WEOCODE_NPM_PACKAGE` to install an npm tarball instead.
+The installer installs the prebuilt package from the GitHub repository. Set `WEOCODE_REPO=owner/repo` to install from a fork or another branch with `WEOCODE_REF`. Set `WEOCODE_NPM_PACKAGE` to install an npm tarball instead.
 From source:
 
 ```bash
