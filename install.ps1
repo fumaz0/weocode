@@ -33,7 +33,14 @@ Write-Host ""
 Write-Host "weocode installer"
 
 Need "node" "Install Node.js 22 or newer: https://nodejs.org"
-Need "npm" "npm normally ships with Node.js."
+$npmCommand = Get-Command "npm.cmd" -ErrorAction SilentlyContinue
+if (-not $npmCommand) {
+  $npmCommand = Get-Command "npm" -ErrorAction SilentlyContinue
+}
+if (-not $npmCommand) {
+  Fail "missing 'npm'. npm normally ships with Node.js."
+}
+$npm = $npmCommand.Source
 
 $nodeVersion = (& node --version).Trim()
 $major = [int]((& node -p "process.versions.node.split('.')[0]").Trim())
@@ -79,7 +86,7 @@ try {
 
     Push-Location $repoDir
     try {
-      $tarball = (& npm pack --silent --pack-destination $temp | Select-Object -Last 1)
+      $tarball = (& $npm pack --silent --pack-destination $temp | Select-Object -Last 1)
     } finally {
       Pop-Location
     }
@@ -92,13 +99,20 @@ try {
   }
 
   Write-Host ""
-  & npm install -g $installTarget
+  & $npm install -g $installTarget
   if ($LASTEXITCODE -ne 0) {
     Fail "npm install failed."
   }
 
   Write-Host ""
-  $installed = (& weocode --version 2>$null)
+  $weocodeCommand = Get-Command "weocode.cmd" -ErrorAction SilentlyContinue
+  if (-not $weocodeCommand) {
+    $weocodeCommand = Get-Command "weocode" -ErrorAction SilentlyContinue
+  }
+  $installed = $null
+  if ($weocodeCommand) {
+    $installed = (& $weocodeCommand.Source --version 2>$null)
+  }
   if ($LASTEXITCODE -eq 0 -and $installed) {
     Info "installed $($installed.Trim())"
   } else {
