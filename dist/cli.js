@@ -83,23 +83,29 @@ async function modelsCommand() {
     }
 }
 async function updateCommand(checkOnly, force) {
+    console.log("Checking for updates…");
     const info = await checkForUpdate();
     if (!info) {
-        console.error("weocode: could not check for updates. Check your connection and try again.");
-        process.exitCode = 1;
-        return;
+        if (checkOnly) {
+            console.error("weocode: could not check for updates. Check your connection and try again.");
+            process.exitCode = 1;
+            return;
+        }
+        console.log("Could not check for updates. Installing the latest release anyway…");
     }
-    if (!info.available && !force) {
-        console.log(`weocode v${VERSION} is up to date.`);
-        return;
-    }
-    if (info.available) {
-        console.log(`Update available: v${VERSION} → v${info.latest}`);
-    }
-    if (checkOnly) {
-        if (info.available)
-            console.log("Run `weocode update` to install it.");
-        return;
+    else {
+        if (!info.available && !force) {
+            console.log(`weocode v${VERSION} is up to date.`);
+            return;
+        }
+        if (info.available) {
+            console.log(`Update available: v${VERSION} → v${info.latest}`);
+        }
+        if (checkOnly) {
+            if (info.available)
+                console.log("Run `weocode update` to install it.");
+            return;
+        }
     }
     console.log("");
     const result = await runSelfUpdate((message) => console.log(message));

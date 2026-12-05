@@ -563,24 +563,31 @@ export function App({ initialConfig, cwd }) {
         try {
             let info = updateInfo;
             if (!info) {
+                addItem({ kind: "info", text: "Checking for updates…" });
                 setUpdateProgress("Checking for updates…");
-                info = await checkForUpdate();
-                if (!info) {
-                    addItem({
-                        kind: "error",
-                        message: "Could not check for updates.",
-                        hint: "Check your connection, or reinstall with the command from the README.",
-                    });
+                const checked = await checkForUpdate();
+                if (checked?.available) {
+                    setUpdateInfo(checked);
+                    info = checked;
+                }
+                else if (checked) {
+                    addItem({ kind: "notice", text: `weocode v${VERSION} is up to date.` });
                     return;
                 }
-                if (info.available)
-                    setUpdateInfo(info);
+                else {
+                    addItem({
+                        kind: "notice",
+                        text: "Could not check for updates. Installing the latest release anyway…",
+                    });
+                }
             }
-            if (!info.available) {
+            else if (!info.available) {
                 addItem({ kind: "notice", text: `weocode v${VERSION} is up to date.` });
                 return;
             }
-            addItem({ kind: "info", text: `Updating weocode to v${info.latest}…` });
+            if (info) {
+                addItem({ kind: "info", text: `Updating weocode to v${info.latest}…` });
+            }
             const result = await runSelfUpdate((message) => setUpdateProgress(message));
             if (result.ok) {
                 setUpdateInfo(null);

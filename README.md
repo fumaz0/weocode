@@ -133,7 +133,7 @@ weocode update --check   # only check, do not install
 weocode update --force   # reinstall even when already current
 ```
 
-The updater packs the latest release from GitHub and installs it with `npm install -g`; restart weocode after it finishes. Set `WEOCODE_REPO` and `WEOCODE_REF` to update from a fork or another branch.
+The updater packs the latest release from GitHub and installs it with `npm install -g`; restart weocode after it finishes. If the version check is unavailable, `/update` and `weocode update` still try to install the latest release directly. Set `WEOCODE_REPO` and `WEOCODE_REF` to update from a fork or another branch.
 
 ## Providers
 

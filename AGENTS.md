@@ -13,6 +13,7 @@ Repository: https://github.com/fumaz0/weocode
 
 - Bump the version in `package.json` (and `package-lock.json`). `src/version.ts` reads it at runtime.
 - The update check compares that version with `package.json` on `main`.
+- The check tries raw.githubusercontent.com, jsDelivr, and the GitHub contents API; if all fail, `/update` and `weocode update` still install the latest release directly.
 - `/update` and `weocode update` run `npm pack github:fumaz0/weocode#main` and install the tarball globally.
 - `WEOCODE_UPDATE_URL` overrides the version manifest (used by tests).
 

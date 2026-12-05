@@ -33,28 +33,75 @@ export function compareVersions(a, b) {
     }
     return 0;
 }
-export async function fetchLatestVersion(timeoutMs = 6_000) {
+export async function fetchLatestVersion(timeoutMs = 15_000) {
     const repo = updateRepo();
     const ref = updateRef();
-    const url = process.env.WEOCODE_UPDATE_URL?.trim() ||
-        `https://raw.githubusercontent.com/${repo}/${ref}/package.json`;
-    try {
-        const response = await httpFetch(url, {
-            headers: { accept: "application/json" },
-            signal: AbortSignal.timeout(timeoutMs),
-        });
-        if (!response.ok)
+    const override = process.env.WEOCODE_UPDATE_URL?.trim();
+    const sources = [];
+    const fromPackage = (text) => {
+        try {
+            const data = JSON.parse(text);
+            return typeof data.version === "string" && data.version.trim()
+                ? data.version.trim()
+                : null;
+        }
+        catch {
             return null;
-        const data = (await response.json());
-        return typeof data.version === "string" && data.version.trim()
-            ? data.version.trim()
-            : null;
+        }
+    };
+    const fromGitHubContents = (text) => {
+        try {
+            const data = JSON.parse(text);
+            if (typeof data.content !== "string")
+                return null;
+            const decoded = data.encoding === "base64"
+                ? Buffer.from(data.content, "base64").toString("utf8")
+                : data.content;
+            return fromPackage(decoded);
+        }
+        catch {
+            return null;
+        }
+    };
+    if (override) {
+        sources.push({ url: override, parse: fromPackage });
     }
-    catch {
-        return null;
+    else {
+        sources.push({
+            url: `https://raw.githubusercontent.com/${repo}/${ref}/package.json`,
+            parse: fromPackage,
+        });
+        sources.push({
+            url: `https://cdn.jsdelivr.net/gh/${repo}@${ref}/package.json`,
+            parse: fromPackage,
+        });
+        sources.push({
+            url: `https://api.github.com/repos/${repo}/contents/package.json?ref=${encodeURIComponent(ref)}`,
+            parse: fromGitHubContents,
+        });
     }
+    for (const source of sources) {
+        try {
+            const response = await httpFetch(source.url, {
+                headers: {
+                    accept: "application/json",
+                    "user-agent": "weocode-update-check",
+                },
+                signal: AbortSignal.timeout(timeoutMs),
+            });
+            if (!response.ok)
+                continue;
+            const version = source.parse(await response.text());
+            if (version)
+                return version;
+        }
+        catch {
+            // Try the next mirror.
+        }
+    }
+    return null;
 }
-export async function checkForUpdate(timeoutMs = 6_000) {
+export async function checkForUpdate(timeoutMs = 15_000) {
     const latest = await fetchLatestVersion(timeoutMs);
     if (!latest)
         return null;
