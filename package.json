@@ -1,0 +1,56 @@
+{
+  "name": "weocode",
+  "version": "0.1.0",
+  "description": "A monochrome terminal coding agent. Bring your own model.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fumaz0/weocode.git"
+  },
+  "homepage": "https://github.com/fumaz0/weocode",
+  "bugs": {
+    "url": "https://github.com/fumaz0/weocode/issues"
+  },
+  "bin": {
+    "weocode": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsx src/cli.tsx",
+    "start": "node dist/cli.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node test/e2e.mjs && node test/tui.mjs",
+    "test:e2e": "npm run build && node test/e2e.mjs",
+    "test:tui": "npm run build && node test/tui.mjs",
+    "prepare": "npm run build",
+    "prepublishOnly": "npm run build"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "keywords": [
+    "ai",
+    "agent",
+    "cli",
+    "coding",
+    "terminal",
+    "tui"
+  ],
+  "dependencies": {
+    "ink": "^8.0.0",
+    "react": "^19.3.1",
+    "undici": "^8.14.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}
