@@ -89,7 +89,7 @@ export async function runDoctor(options = {}) {
                     baseURL: active.baseURL,
                     apiKey: active.apiKey,
                     providerId: active.providerId,
-                    timeoutMs: 8_000,
+                    timeoutMs: 20_000,
                 });
                 checks.push({
                     label: "Models",
