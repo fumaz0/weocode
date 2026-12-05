@@ -13,7 +13,7 @@ export function InputBox({ value, cursor, placeholder, disabled = false }) {
     }
     const end = Math.min(lines.length, start + MAX_INPUT_LINES);
     const visible = lines.slice(start, end);
-    return (_jsxs(Box, { flexDirection: "column", borderStyle: "round", borderColor: "gray", borderDimColor: !disabled, paddingX: 1, width: "100%", children: [start > 0 ? (_jsxs(Text, { dimColor: true, children: ["  ", symbols.up, " ", start, " more line", start === 1 ? "" : "s"] })) : null, value.length === 0 ? (_jsxs(Text, { wrap: "wrap", children: [_jsxs(Text, { dimColor: true, children: [symbols.pointer, " "] }), _jsx(Text, { inverse: true, children: " " }), _jsxs(Text, { dimColor: true, children: [" ", placeholder] })] })) : (visible.map((line, index) => {
+    return (_jsxs(Box, { flexDirection: "column", borderStyle: "round", borderColor: "gray", borderDimColor: !disabled, paddingX: 1, width: "100%", flexShrink: 0, children: [start > 0 ? (_jsxs(Text, { dimColor: true, children: ["  ", symbols.up, " ", start, " more line", start === 1 ? "" : "s"] })) : null, value.length === 0 ? (_jsxs(Text, { wrap: "wrap", children: [_jsxs(Text, { dimColor: true, children: [symbols.pointer, " "] }), _jsx(Text, { inverse: true, children: " " }), _jsxs(Text, { dimColor: true, children: [" ", placeholder] })] })) : (visible.map((line, index) => {
                 const absolute = start + index;
                 const prefix = absolute === 0 ? `${symbols.pointer} ` : "  ";
                 const prefixNode = (_jsx(Text, { dimColor: absolute === 0 ? false : true, children: prefix }));

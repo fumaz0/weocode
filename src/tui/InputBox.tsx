@@ -31,6 +31,7 @@ export function InputBox({ value, cursor, placeholder, disabled = false }: Input
       borderDimColor={!disabled}
       paddingX={1}
       width="100%"
+      flexShrink={0}
     >
       {start > 0 ? (
         <Text dimColor>
