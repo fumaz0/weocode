@@ -21,6 +21,10 @@ A minimal, monochrome coding agent for the terminal. Bring your own model.
 - **Sessions** — every conversation is saved to `~/.weocode/sessions`; search, multi-select, and delete old sessions from the settings menu.
 - **Project instructions** — reads `AGENTS.md`, `WEOCODE.md`, and `CLAUDE.md` from the global config directory and the project tree.
 - **Token counter** — shows input and output tokens for the current session in the footer.
+- **Context compaction** — when the context grows too large, older steps are replaced with a compact summary instead of being dropped blindly.
+- **Plan mode** — `/plan` or `weocode run --plan` keeps the agent read-only while it inspects the workspace and proposes a plan.
+- **Questions** — the agent can ask multiple-choice questions and wait for your answer before continuing.
+- **Web search** — the `websearch` tool finds current documentation and errors without leaving the terminal.
 - **Doctor** — `/doctor` or `weocode doctor` checks config, Node, Git, shell, endpoint, models, proxy, sessions, and instructions.
 - **Self-update** — weocode checks GitHub for a newer version and installs it with `/update` or `weocode update`.
 - **Full-screen interface** — a centered launch screen, a scrollable transcript, and a fixed input bar, all in the terminal's alternate screen.
@@ -85,6 +89,7 @@ Then describe a task:
 | --- | --- |
 | `weocode` | Start the interactive terminal UI. |
 | `weocode run "task"` | Run a single task and print the result. |
+| `weocode run "task" --plan` | Run in read-only plan mode. |
 | `weocode setup` | Re-run provider and model setup. |
 | `weocode models` | List models from the active endpoint. |
 | `weocode doctor` | Check config, tools, network, and instructions. |
@@ -101,6 +106,7 @@ Inside the chat:
 | `/new` | Start a new session. |
 | `/sessions` | Open the saved sessions list. |
 | `/settings` | Open the settings menu. |
+| `/plan` | Toggle read-only plan mode. |
 | `/doctor` | Run diagnostics and show what needs fixing. |
 | `/update` | Check for and install a newer weocode. |
 | `/clear` | Clear the conversation and start fresh. |
@@ -121,6 +127,12 @@ Press `ctrl+w` anywhere in the chat to open the settings menu:
 - **New session** — start a fresh conversation without leaving the menu.
 
 Sessions are stored as individual JSON files under `~/.weocode/sessions`. Each one keeps the full agent history, the transcript, the model, the working directory, and token usage. On startup weocode resumes the most recent session for the current directory; `/new` or the menu's **New session** starts a fresh one. Use `/sessions` to jump straight to the list. The footer shows input/output tokens for the current session.
+
+## Plan mode, questions, and compaction
+
+- `/plan` toggles read-only plan mode. In plan mode the agent can use `read`, `list`, `glob`, `grep`, `fetch`, `websearch`, and `question`; `write`, `edit`, and `bash` are unavailable. Leave plan mode with `/plan` to let it implement. `weocode run "task" --plan` does the same for one-shot runs.
+- The `question` tool lets the agent ask a multiple-choice question. The TUI shows the choices with arrow keys and enter; `weocode run` prints a numbered prompt. In non-interactive runs the tool tells the model to choose a reasonable default.
+- When the estimated context exceeds `WEOCODE_CONTEXT_LIMIT` (default 100k tokens), older messages are replaced with a compact summary of the work so far. The transcript keeps showing the full history.
 
 ## Updates
 
@@ -210,6 +222,8 @@ Closer files win when instructions conflict. The content is added to the system 
 | `grep` | Search file contents (uses ripgrep if installed). | No |
 | `bash` | Run a shell command. | Read-only commands no; others yes |
 | `fetch` | Fetch a URL as text. | No |
+| `websearch` | Search the web for current docs and errors. | No |
+| `question` | Ask the user a multiple-choice question. | No |
 
 Read-only shell commands run without a prompt: `dir`, `ls`, `pwd`, `cd`, `echo`, `type`, `cat`, `head`, `tail`, `wc`, `grep`, `rg`, `findstr`, `where`, `which`, `whoami`, `hostname`, `date`, `ver`, `tree`, and version probes (`git --version`, `node --version`, `npm --version`). Safe git queries such as `git status`, `git diff`, `git log`, `git show`, `git remote -v`, and `git branch` (listing only) are included. Redirects, pipes, command chaining, and everything that can write or delete still ask first.
 
@@ -248,6 +262,8 @@ Environment overrides:
 | `WEOCODE_HOME` | Use a different config directory. |
 | `WEOCODE_SHELL` | Shell used by the `bash` tool. |
 | `WEOCODE_CONNECT_TIMEOUT` | Connection timeout in milliseconds (default `30000`). |
+| `WEOCODE_CONTEXT_LIMIT` | Estimated token limit before context compaction (default `100000`). |
+| `WEOCODE_SEARCH_URL` | Override the web search endpoint (tests and forks). |
 | `WEOCODE_REPO` | GitHub repository used by updates. |
 | `WEOCODE_REF` | Branch or tag used by updates. |
 | `WEOCODE_UPDATE_URL` | Override the update version manifest (tests/forks). |

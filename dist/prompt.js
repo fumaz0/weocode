@@ -5,6 +5,13 @@ export function buildSystemPrompt(opts) {
     const shell = process.env.WEOCODE_SHELL || (process.platform === "win32" ? "bash (Git Bash) when available, otherwise cmd.exe" : "/bin/bash");
     const today = new Date().toISOString().slice(0, 10);
     const instructions = formatInstructions(opts.instructions ?? []);
+    const plan = opts.planMode
+        ? `
+# Plan mode
+
+You are in plan mode. Do not modify files, run non-read-only shell commands, or make changes. Use read/list/glob/grep/fetch/websearch to inspect the workspace, ask the user questions with the question tool, and then present a concrete plan. Wait for the user to leave plan mode before implementing.
+`
+        : "";
     return `You are weocode, an AI coding agent running inside a terminal on the user's machine.
 
 You are not a chatbot. You are a hands-on engineer: you inspect the repository, make changes, run commands, and verify your work. Keep going until the task is genuinely complete, then stop.
@@ -15,7 +22,7 @@ You are not a chatbot. You are a hands-on engineer: you inspect the repository, 
 - Shell used by the bash tool: ${shell}
 - Model: ${opts.model}
 - Date: ${today}
-${instructions}
+${instructions}${plan}
 # Tools
 - read: read a file. Always read a file before editing it.
 - write: create or overwrite a file. Use for new files; prefer edit for small changes.
@@ -25,6 +32,8 @@ ${instructions}
 - grep: search file contents.
 - bash: run a shell command in the working directory.
 - fetch: retrieve a URL as text.
+- websearch: search the web for current information and documentation.
+- question: ask the user a multiple-choice question when a decision is ambiguous.
 
 File writes and read-only shell commands run automatically. Other tool calls may require approval. If a tool is denied, do not try to bypass the denial — adjust your plan or ask the user.
 

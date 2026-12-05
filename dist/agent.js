@@ -1,9 +1,10 @@
 import { buildSystemPrompt } from "./prompt.js";
 import { loadInstructions } from "./instructions.js";
+import { compactMessages } from "./context.js";
 import { streamChat } from "./providers/index.js";
 import { ProviderError } from "./providers/types.js";
-import { executeTool, getTool, toolDefinitions } from "./tools/index.js";
-import { estimateTokens, truncateMiddle } from "./util.js";
+import { executeTool, getTool, isReadOnlyTool, toolDefinitions } from "./tools/index.js";
+import { estimateTokens, formatTokens, truncateMiddle } from "./util.js";
 function abortError() {
     const error = new Error("Operation aborted");
     error.name = "AbortError";
@@ -17,6 +18,9 @@ export class Agent {
     active;
     maxSteps;
     onPermission;
+    onQuestion;
+    planMode;
+    contextLimitTokens;
     approvals = new Set();
     system;
     instructions = [];
@@ -26,9 +30,20 @@ export class Agent {
         this.cwd = options.cwd;
         this.maxSteps = options.maxSteps ?? 80;
         this.onPermission = options.onPermission;
+        this.onQuestion = options.onQuestion;
+        this.planMode = options.planMode ?? false;
+        this.contextLimitTokens =
+            options.contextLimitTokens ?? (Number(process.env.WEOCODE_CONTEXT_LIMIT) || 100_000);
         this.system = buildSystemPrompt({ cwd: options.cwd, model: options.active.model });
         this.refreshSystem();
         this.messages = [{ role: "system", content: this.system }];
+    }
+    setPlanMode(value) {
+        this.planMode = value;
+        this.refreshSystem();
+    }
+    get isPlanMode() {
+        return this.planMode;
     }
     refreshSystem() {
         this.instructions = loadInstructions(this.cwd);
@@ -36,6 +51,7 @@ export class Agent {
             cwd: this.cwd,
             model: this.active.model,
             instructions: this.instructions,
+            planMode: this.planMode,
         });
         if (this.messages?.[0]?.role === "system") {
             this.messages[0] = { role: "system", content: this.system };
@@ -65,7 +81,6 @@ export class Agent {
         this.refreshSystem();
         this.messages.push({ role: "user", content: userText });
         let steps = 0;
-        let trimmed = false;
         try {
             for (;;) {
                 if (signal.aborted)
@@ -79,12 +94,22 @@ export class Agent {
                 }
                 steps++;
                 onEvent({ type: "assistant_start" });
+                const compaction = compactMessages(this.messages, {
+                    limitTokens: this.contextLimitTokens,
+                });
+                if (compaction) {
+                    this.messages = compaction.messages;
+                    onEvent({
+                        type: "notice",
+                        message: `Compacted ${compaction.removed} earlier messages to save context (${formatTokens(compaction.beforeTokens)} → ${formatTokens(compaction.afterTokens)} tokens).`,
+                    });
+                }
                 const estimatedInput = estimateTokens(this.system + this.messages.map((message) => JSON.stringify(message)).join("\n"));
                 const result = await streamChat(this.active, {
                     model: this.active.model,
                     system: this.system,
                     messages: this.messages,
-                    tools: toolDefinitions(),
+                    tools: toolDefinitions({ planMode: this.planMode }),
                     signal,
                 }, {
                     onText: (delta) => onEvent({ type: "text_delta", delta }),
@@ -146,6 +171,12 @@ export class Agent {
                             isError: true,
                         };
                     }
+                    else if (this.planMode && !isReadOnlyTool(call.name)) {
+                        outcome = {
+                            content: "Error: plan mode is active. Do not modify files or run non-read-only commands. Inspect the workspace, ask questions, and present a plan instead.",
+                            isError: true,
+                        };
+                    }
                     else {
                         let permitted = true;
                         const request = tool.approval?.(call.input, { cwd: this.cwd, signal });
@@ -165,7 +196,11 @@ export class Agent {
                             }
                         }
                         if (permitted) {
-                            outcome = await executeTool(call.name, call.input, { cwd: this.cwd, signal });
+                            outcome = await executeTool(call.name, call.input, {
+                                cwd: this.cwd,
+                                signal,
+                                askQuestion: this.onQuestion,
+                            });
                         }
                         else {
                             outcome = outcome;
@@ -190,15 +225,6 @@ export class Agent {
                         durationMs,
                     });
                 }
-                if (this.messages.length > 8) {
-                    trimmed = this.trimHistory() || trimmed;
-                }
-            }
-            if (trimmed) {
-                onEvent({
-                    type: "notice",
-                    message: "Older conversation context was trimmed to stay within the model limit.",
-                });
             }
             onEvent({ type: "done", steps });
             return { status: "ok", steps };
@@ -246,34 +272,5 @@ export class Agent {
                 isError: true,
             });
         }
-    }
-    messageSize() {
-        let size = 0;
-        for (const message of this.messages) {
-            if (message.role === "system" || message.role === "user")
-                size += message.content.length;
-            else if (message.role === "assistant") {
-                size += message.content.length + message.toolCalls.length * 200;
-            }
-            else {
-                size += message.content.length;
-            }
-        }
-        return size;
-    }
-    trimHistory() {
-        const limit = 400_000;
-        if (this.messageSize() <= limit)
-            return false;
-        let index = 1;
-        let removed = false;
-        while (this.messageSize() > limit && index < this.messages.length - 4) {
-            let end = index + 1;
-            while (end < this.messages.length && this.messages[end].role !== "user")
-                end++;
-            this.messages.splice(index, end - index);
-            removed = true;
-        }
-        return removed;
     }
 }

@@ -6,9 +6,21 @@ export interface PermissionRequest {
   detail?: string;
 }
 
+export interface QuestionOption {
+  label: string;
+  description?: string;
+}
+
+export interface QuestionRequest {
+  question: string;
+  options: QuestionOption[];
+  allowCustom?: boolean;
+}
+
 export interface ToolContext {
   cwd: string;
   signal: AbortSignal;
+  askQuestion?: (request: QuestionRequest) => Promise<string>;
 }
 
 export interface ToolResult {

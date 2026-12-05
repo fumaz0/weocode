@@ -2,6 +2,8 @@ import { bashTool } from "./bash.js";
 import { editTool, globTool, listTool, readTool, writeTool } from "./files.js";
 import { grepTool } from "./search.js";
 import { fetchTool } from "./fetch.js";
+import { websearchTool } from "./websearch.js";
+import { questionTool } from "./question.js";
 import {
   errorResult,
   ToolInputError,
@@ -20,20 +22,38 @@ export const tools: Tool[] = [
   globTool,
   grepTool,
   fetchTool,
+  websearchTool,
+  questionTool,
 ];
 
 const toolMap = new Map(tools.map((tool) => [tool.name, tool]));
+
+const READ_ONLY_TOOLS = new Set([
+  "read",
+  "list",
+  "glob",
+  "grep",
+  "fetch",
+  "websearch",
+  "question",
+]);
+
+export function isReadOnlyTool(name: string): boolean {
+  return READ_ONLY_TOOLS.has(name);
+}
 
 export function getTool(name: string): Tool | undefined {
   return toolMap.get(name);
 }
 
-export function toolDefinitions(): ToolDefinition[] {
-  return tools.map((tool) => ({
-    name: tool.name,
-    description: tool.description,
-    parameters: tool.parameters,
-  }));
+export function toolDefinitions(options: { planMode?: boolean } = {}): ToolDefinition[] {
+  return tools
+    .filter((tool) => !options.planMode || isReadOnlyTool(tool.name))
+    .map((tool) => ({
+      name: tool.name,
+      description: tool.description,
+      parameters: tool.parameters,
+    }));
 }
 
 export async function executeTool(

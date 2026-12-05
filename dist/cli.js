@@ -24,6 +24,7 @@ Usage
 
 Options
   -y, --yes                  auto-approve tool calls (run only)
+  --plan                     read-only plan mode (run only)
   -h, --help                 show this help
   -v, --version              show the version
 
@@ -182,7 +183,7 @@ async function readStdin() {
         data += chunk;
     return data.trim();
 }
-async function runCommand(prompt, autoYes) {
+async function runCommand(prompt, autoYes, planMode = false) {
     const config = loadEffectiveConfig();
     if (!config || !isConfigUsable(config)) {
         console.error("weocode is not configured. Run `weocode setup` first.");
@@ -248,10 +249,58 @@ async function runCommand(prompt, autoYes) {
             return "once";
         return "deny";
     };
+    const askQuestion = async (request) => {
+        if (!process.stdin.isTTY) {
+            return "No interactive user is available. Choose a reasonable default and continue.";
+        }
+        if (!readlineRef.current) {
+            readlineRef.current = createInterface({ input: process.stdin, output: process.stderr });
+        }
+        const rl = readlineRef.current;
+        process.stderr.write(`\n  ${request.question}\n`);
+        request.options.forEach((option, index) => {
+            process.stderr.write(`  ${index + 1}. ${option.label}${option.description ? ` — ${option.description}` : ""}\n`);
+        });
+        const answer = await new Promise((resolve) => {
+            let settled = false;
+            const finish = (value) => {
+                if (settled)
+                    return;
+                settled = true;
+                controller.signal.removeEventListener("abort", onAbort);
+                resolve(value);
+            };
+            const onAbort = () => {
+                try {
+                    readlineRef.current?.close();
+                    readlineRef.current = null;
+                }
+                catch {
+                    // ignore
+                }
+                finish("The user cancelled the question.");
+            };
+            if (controller.signal.aborted) {
+                finish("The user cancelled the question.");
+                return;
+            }
+            controller.signal.addEventListener("abort", onAbort, { once: true });
+            rl.question("  choose 1-N or type an answer > ")
+                .then((value) => finish(value.trim()))
+                .catch(() => finish(""));
+        });
+        const choice = Number.parseInt(answer, 10);
+        if (Number.isInteger(choice) && choice >= 1 && choice <= request.options.length) {
+            return request.options[choice - 1].label;
+        }
+        return answer || request.options[0].label;
+    };
     const agent = new Agent({
         active,
         cwd: process.cwd(),
         onPermission: askPermission,
+        onQuestion: askQuestion,
+        planMode,
     });
     process.stderr.write(`\nweocode · ${active.providerName} · ${active.model}\n\n`);
     let wroteText = false;
@@ -341,9 +390,14 @@ async function main() {
         return;
     }
     let autoYes = false;
+    let planMode = false;
     const filtered = argv.filter((argument) => {
         if (argument === "--yes" || argument === "-y") {
             autoYes = true;
+            return false;
+        }
+        if (argument === "--plan") {
+            planMode = true;
             return false;
         }
         return true;
@@ -380,7 +434,7 @@ async function main() {
             console.error('Usage: weocode run "your task"');
             process.exit(1);
         }
-        await runCommand(prompt, autoYes);
+        await runCommand(prompt, autoYes, planMode);
         return;
     }
     if (command && command.startsWith("-")) {
@@ -390,7 +444,7 @@ async function main() {
     if (command && command !== "") {
         const prompt = filtered.join(" ").trim();
         if (prompt) {
-            await runCommand(prompt, autoYes);
+            await runCommand(prompt, autoYes, planMode);
             return;
         }
     }

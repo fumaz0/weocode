@@ -61,6 +61,12 @@ function LiveArea({ live }) {
     const liveText = clipped ? liveLines.slice(-18).join("\n") : live.text;
     return (_jsxs(Box, { flexDirection: "column", marginTop: 1, children: [live.tool ? (_jsxs(Text, { wrap: "wrap", children: [_jsx(Text, { bold: true, children: live.tool.call.name }), _jsxs(Text, { dimColor: true, children: [" ", toolTitle(live.tool.call)] })] })) : null, !live.tool && (live.text || live.reasoning) ? (_jsxs(_Fragment, { children: [_jsx(Text, { bold: true, children: "weocode" }), clipped ? _jsxs(Text, { dimColor: true, children: [symbols.ellipsis, " earlier lines are shown when complete"] }) : null, live.reasoning && !live.text ? _jsx(Reasoning, { text: live.reasoning }) : null, live.text ? _jsx(Markdown, { text: liveText }) : null] })) : null] }));
 }
+function QuestionPanel({ request, index, }) {
+    return (_jsxs(Box, { flexDirection: "column", marginTop: 1, flexShrink: 0, children: [_jsxs(Text, { bold: true, children: ["? ", request.question] }), request.options.map((option, optionIndex) => {
+                const selected = optionIndex === index;
+                return (_jsxs(Text, { dimColor: !selected, children: [_jsxs(Text, { bold: selected, children: [selected ? `${symbols.pointer} ` : "  ", optionIndex + 1, ". ", option.label] }), option.description ? _jsxs(Text, { dimColor: true, children: [" \u2014 ", option.description] }) : null] }, `${option.label}-${optionIndex}`));
+            }), _jsxs(Text, { dimColor: true, children: [symbols.up, symbols.down, " choose \u00B7 enter confirm \u00B7 1-", request.options.length, " quick select \u00B7 esc cancel"] })] }));
+}
 function PermissionPanel({ request }) {
     return (_jsxs(Box, { flexDirection: "column", marginTop: 1, flexShrink: 0, children: [_jsxs(Text, { bold: true, children: [symbols.warning, " Allow ", request.key, "?"] }), _jsxs(Text, { wrap: "truncate-end", children: [request.title, request.detail ? _jsxs(Text, { dimColor: true, children: [" \u00B7 ", request.detail] }) : null] }), _jsx(Text, { dimColor: true, children: "y allow once \u00B7 a always \u00B7 n deny \u00B7 esc stop" })] }));
 }
@@ -70,6 +76,7 @@ const HELP_TEXT = `**Commands**
 - \`/clear\` — clear the conversation (alias for /new)
 - \`/sessions\` — open the saved sessions list
 - \`/settings\` — open the settings menu
+- \`/plan\` — toggle read-only plan mode
 - \`/doctor\` — check config, network, tools, and instructions
 - \`/update\` — check for and install a newer weocode
 - \`/model\` — list models from the provider endpoint
@@ -131,6 +138,11 @@ export function App({ initialConfig, cwd }) {
     const agentRef = useRef(null);
     const [permission, setPermission] = useState(null);
     const permissionRef = useRef(null);
+    const [question, setQuestion] = useState(null);
+    const [questionIndex, setQuestionIndex] = useState(0);
+    const questionRef = useRef(null);
+    const [planMode, setPlanModeState] = useState(false);
+    const planModeRef = useRef(false);
     const [live, setLive] = useState(EMPTY_LIVE);
     const liveRef = useRef({ text: "", reasoning: "", tool: null });
     const flushTimerRef = useRef(null);
@@ -190,6 +202,13 @@ export function App({ initialConfig, cwd }) {
         return new Promise((resolve) => {
             permissionRef.current = { resolve };
             setPermission(request);
+        });
+    }, []);
+    const askQuestion = useCallback((request) => {
+        return new Promise((resolve) => {
+            questionRef.current = { resolve };
+            setQuestion(request);
+            setQuestionIndex(0);
         });
     }, []);
     function updateInput(text, nextCursor = text.length) {
@@ -260,6 +279,8 @@ export function App({ initialConfig, cwd }) {
                 active: getActiveConfig(current),
                 cwd,
                 onPermission: askPermission,
+                onQuestion: askQuestion,
+                planMode: planModeRef.current,
             });
             if (pendingHistoryRef.current) {
                 agent.setHistory(pendingHistoryRef.current);
@@ -386,6 +407,12 @@ export function App({ initialConfig, cwd }) {
                 setPermission(null);
                 pending.resolve("deny");
             }
+            const pendingQuestion = questionRef.current;
+            if (pendingQuestion) {
+                questionRef.current = null;
+                setQuestion(null);
+                pendingQuestion.resolve("The user cancelled the question.");
+            }
             resetLive();
             setBusyState(false);
             setStopping(false);
@@ -401,6 +428,31 @@ export function App({ initialConfig, cwd }) {
         setPermission(null);
         pending.resolve(decision);
     }
+    function answerQuestion(answer) {
+        const pending = questionRef.current;
+        if (!pending)
+            return;
+        questionRef.current = null;
+        setQuestion(null);
+        addItem({ kind: "notice", text: `Answer: ${answer}` });
+        pending.resolve(answer);
+    }
+    function togglePlanMode() {
+        if (busyRef.current) {
+            addItem({ kind: "notice", text: "Stop the current task first (esc)." });
+            return;
+        }
+        const next = !planModeRef.current;
+        planModeRef.current = next;
+        setPlanModeState(next);
+        agentRef.current?.setPlanMode(next);
+        addItem({
+            kind: "notice",
+            text: next
+                ? "Plan mode on: read-only. Inspect the workspace, then /plan to implement."
+                : "Plan mode off: file writes and commands are available again.",
+        });
+    }
     function stopCurrent() {
         if (!busyRef.current)
             return;
@@ -410,6 +462,12 @@ export function App({ initialConfig, cwd }) {
             permissionRef.current = null;
             setPermission(null);
             pending.resolve("deny");
+        }
+        const pendingQuestion = questionRef.current;
+        if (pendingQuestion) {
+            questionRef.current = null;
+            setQuestion(null);
+            pendingQuestion.resolve("The user cancelled the question.");
         }
         turnRef.current?.controller.abort();
     }
@@ -679,6 +737,9 @@ export function App({ initialConfig, cwd }) {
             case "settings":
                 openSettings("menu");
                 break;
+            case "plan":
+                togglePlanMode();
+                break;
             case "update":
                 void runUpdate();
                 break;
@@ -783,6 +844,33 @@ export function App({ initialConfig, cwd }) {
             }
             else if (answer === "n") {
                 decidePermission("deny");
+            }
+            return;
+        }
+        if (question) {
+            if (key.escape) {
+                answerQuestion("The user cancelled the question.");
+                return;
+            }
+            if (key.upArrow) {
+                setQuestionIndex((value) => Math.max(0, value - 1));
+                return;
+            }
+            if (key.downArrow) {
+                setQuestionIndex((value) => Math.min(question.options.length - 1, value + 1));
+                return;
+            }
+            if (key.return) {
+                const option = question.options[questionIndex];
+                if (option)
+                    answerQuestion(option.label);
+                return;
+            }
+            const choice = Number.parseInt(inputValue, 10);
+            if (Number.isInteger(choice) && choice >= 1 && choice <= question.options.length) {
+                const option = question.options[choice - 1];
+                if (option)
+                    answerQuestion(option.label);
             }
             return;
         }
@@ -943,9 +1031,11 @@ export function App({ initialConfig, cwd }) {
     const tokenLabel = usage.input + usage.output > 0
         ? `↑${formatTokens(usage.input)} ↓${formatTokens(usage.output)} · `
         : "";
-    return (_jsxs(Box, { flexDirection: "column", height: rows, width: "100%", children: [_jsxs(Box, { paddingX: 2, justifyContent: "space-between", flexShrink: 0, children: [_jsx(Text, { bold: true, children: "weocode" }), _jsx(Text, { dimColor: true, children: singleLine(cwd, Math.max(12, columns - 16)) })] }), _jsx(Box, { ref: viewportRef, flexGrow: 1, minHeight: 0, overflow: "hidden", contentOffsetY: scrollTop, flexDirection: "column", children: _jsxs(Box, { ref: contentRef, flexDirection: "column", flexShrink: 0, paddingX: 2, children: [messages.length > visibleMessages.length ? (_jsx(Box, { marginTop: 1, children: _jsxs(Text, { dimColor: true, children: [symbols.ellipsis, " ", messages.length - visibleMessages.length, " earlier messages are hidden"] }) })) : null, visibleMessages.map((item) => (_jsx(ItemView, { item: item }, item.id))), permission ? null : _jsx(LiveArea, { live: live })] }) }), permission ? (_jsx(Box, { paddingX: 2, flexShrink: 0, children: _jsx(PermissionPanel, { request: permission }) })) : null, busy && !permission ? (_jsxs(Box, { paddingX: 2, flexShrink: 0, children: [_jsx(Spinner, {}), _jsxs(Text, { dimColor: true, children: [" ", activity, "\u2026 "] }), _jsx(Elapsed, { startedAt: turnStartedAt })] })) : null, updateProgress ? (_jsxs(Box, { paddingX: 2, flexShrink: 0, children: [_jsx(Spinner, {}), _jsxs(Text, { dimColor: true, children: [" ", updateProgress] })] })) : null, _jsx(Box, { paddingX: 2, marginTop: permission || busy ? 0 : 1, flexShrink: 0, children: _jsx(InputBox, { value: input, cursor: cursor, placeholder: permission
+    return (_jsxs(Box, { flexDirection: "column", height: rows, width: "100%", children: [_jsxs(Box, { paddingX: 2, justifyContent: "space-between", flexShrink: 0, children: [_jsxs(Text, { bold: true, children: ["weocode", planMode ? _jsx(Text, { bold: true, children: " \u00B7 PLAN" }) : null] }), _jsx(Text, { dimColor: true, children: singleLine(cwd, Math.max(12, columns - 16)) })] }), _jsx(Box, { ref: viewportRef, flexGrow: 1, minHeight: 0, overflow: "hidden", contentOffsetY: scrollTop, flexDirection: "column", children: _jsxs(Box, { ref: contentRef, flexDirection: "column", flexShrink: 0, paddingX: 2, children: [messages.length > visibleMessages.length ? (_jsx(Box, { marginTop: 1, children: _jsxs(Text, { dimColor: true, children: [symbols.ellipsis, " ", messages.length - visibleMessages.length, " earlier messages are hidden"] }) })) : null, visibleMessages.map((item) => (_jsx(ItemView, { item: item }, item.id))), permission ? null : _jsx(LiveArea, { live: live })] }) }), question ? (_jsx(Box, { paddingX: 2, flexShrink: 0, children: _jsx(QuestionPanel, { request: question, index: questionIndex }) })) : null, permission ? (_jsx(Box, { paddingX: 2, flexShrink: 0, children: _jsx(PermissionPanel, { request: permission }) })) : null, busy && !permission ? (_jsxs(Box, { paddingX: 2, flexShrink: 0, children: [_jsx(Spinner, {}), _jsxs(Text, { dimColor: true, children: [" ", activity, "\u2026 "] }), _jsx(Elapsed, { startedAt: turnStartedAt })] })) : null, updateProgress ? (_jsxs(Box, { paddingX: 2, flexShrink: 0, children: [_jsx(Spinner, {}), _jsxs(Text, { dimColor: true, children: [" ", updateProgress] })] })) : null, _jsx(Box, { paddingX: 2, marginTop: permission || busy ? 0 : 1, flexShrink: 0, children: _jsx(InputBox, { value: input, cursor: cursor, placeholder: permission
                         ? "waiting for permission…"
-                        : busy
-                            ? "weocode is working… (esc to stop)"
-                            : "Ask weocode to build something…", disabled: Boolean(permission) }) }), _jsxs(Box, { paddingX: 2, justifyContent: "space-between", flexShrink: 0, children: [_jsx(Text, { dimColor: true, children: hints }), columns >= 100 ? (_jsxs(Text, { dimColor: true, children: [updateInfo ? (_jsxs(Text, { bold: true, children: [symbols.up, " v", updateInfo.latest, " \u00B7 /update \u00B7", " "] })) : null, tokenLabel, active.providerName, " \u00B7 ", singleLine(active.model, 24), " \u00B7 v", VERSION] })) : (_jsx(Text, { dimColor: true, children: updateInfo ? (_jsxs(Text, { bold: true, children: [symbols.up, " v", updateInfo.latest, " \u00B7 /update"] })) : tokenLabel ? (_jsx(Text, { children: tokenLabel.replace(/ · $/, "") })) : (_jsxs(Text, { children: ["v", VERSION] })) }))] })] }));
+                        : question
+                            ? "waiting for your answer…"
+                            : busy
+                                ? "weocode is working… (esc to stop)"
+                                : "Ask weocode to build something…", disabled: Boolean(permission || question) }) }), _jsxs(Box, { paddingX: 2, justifyContent: "space-between", flexShrink: 0, children: [_jsx(Text, { dimColor: true, children: hints }), columns >= 100 ? (_jsxs(Text, { dimColor: true, children: [updateInfo ? (_jsxs(Text, { bold: true, children: [symbols.up, " v", updateInfo.latest, " \u00B7 /update \u00B7", " "] })) : null, tokenLabel, active.providerName, " \u00B7 ", singleLine(active.model, 24), " \u00B7 v", VERSION] })) : (_jsx(Text, { dimColor: true, children: updateInfo ? (_jsxs(Text, { bold: true, children: [symbols.up, " v", updateInfo.latest, " \u00B7 /update"] })) : tokenLabel ? (_jsx(Text, { children: tokenLabel.replace(/ · $/, "") })) : (_jsxs(Text, { children: ["v", VERSION] })) }))] })] }));
 }

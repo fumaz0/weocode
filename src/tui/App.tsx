@@ -22,7 +22,7 @@ import { getTool } from "../tools/index.js";
 import { fetchModels } from "../models.js";
 import { checkForUpdate, runSelfUpdate, type UpdateInfo } from "../update.js";
 import { formatDoctor, runDoctor } from "../doctor.js";
-import type { PermissionRequest } from "../tools/types.js";
+import type { PermissionRequest, QuestionRequest } from "../tools/types.js";
 import type { ChatMessage, ToolCall, Usage } from "../providers/types.js";
 import { formatDuration, formatTokens, sanitizeTerminalText, singleLine } from "../util.js";
 import { VERSION } from "../version.js";
@@ -127,6 +127,37 @@ function LiveArea({ live }: { live: LiveState }) {
   );
 }
 
+function QuestionPanel({
+  request,
+  index,
+}: {
+  request: QuestionRequest;
+  index: number;
+}) {
+  return (
+    <Box flexDirection="column" marginTop={1} flexShrink={0}>
+      <Text bold>? {request.question}</Text>
+      {request.options.map((option, optionIndex) => {
+        const selected = optionIndex === index;
+        return (
+          <Text key={`${option.label}-${optionIndex}`} dimColor={!selected}>
+            <Text bold={selected}>
+              {selected ? `${symbols.pointer} ` : "  "}
+              {optionIndex + 1}. {option.label}
+            </Text>
+            {option.description ? <Text dimColor> — {option.description}</Text> : null}
+          </Text>
+        );
+      })}
+      <Text dimColor>
+        {symbols.up}
+        {symbols.down} choose · enter confirm · 1-{request.options.length} quick select · esc
+        cancel
+      </Text>
+    </Box>
+  );
+}
+
 function PermissionPanel({ request }: { request: PermissionRequest }) {
   return (
     <Box flexDirection="column" marginTop={1} flexShrink={0}>
@@ -148,6 +179,7 @@ const HELP_TEXT = `**Commands**
 - \`/clear\` — clear the conversation (alias for /new)
 - \`/sessions\` — open the saved sessions list
 - \`/settings\` — open the settings menu
+- \`/plan\` — toggle read-only plan mode
 - \`/doctor\` — check config, network, tools, and instructions
 - \`/update\` — check for and install a newer weocode
 - \`/model\` — list models from the provider endpoint
@@ -281,6 +313,12 @@ export function App({ initialConfig, cwd }: AppProps) {
     resolve: (decision: PermissionDecision) => void;
   } | null>(null);
 
+  const [question, setQuestion] = useState<QuestionRequest | null>(null);
+  const [questionIndex, setQuestionIndex] = useState(0);
+  const questionRef = useRef<{ resolve: (answer: string) => void } | null>(null);
+  const [planMode, setPlanModeState] = useState(false);
+  const planModeRef = useRef(false);
+
   const [live, setLive] = useState<LiveState>(EMPTY_LIVE);
   const liveRef = useRef<LiveState>({ text: "", reasoning: "", tool: null });
   const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -344,6 +382,14 @@ export function App({ initialConfig, cwd }: AppProps) {
     return new Promise((resolve) => {
       permissionRef.current = { resolve };
       setPermission(request);
+    });
+  }, []);
+
+  const askQuestion = useCallback((request: QuestionRequest): Promise<string> => {
+    return new Promise((resolve) => {
+      questionRef.current = { resolve };
+      setQuestion(request);
+      setQuestionIndex(0);
     });
   }, []);
 
@@ -421,6 +467,8 @@ export function App({ initialConfig, cwd }: AppProps) {
         active: getActiveConfig(current),
         cwd,
         onPermission: askPermission,
+        onQuestion: askQuestion,
+        planMode: planModeRef.current,
       });
       if (pendingHistoryRef.current) {
         agent.setHistory(pendingHistoryRef.current);
@@ -547,6 +595,12 @@ export function App({ initialConfig, cwd }: AppProps) {
         setPermission(null);
         pending.resolve("deny");
       }
+      const pendingQuestion = questionRef.current;
+      if (pendingQuestion) {
+        questionRef.current = null;
+        setQuestion(null);
+        pendingQuestion.resolve("The user cancelled the question.");
+      }
       resetLive();
       setBusyState(false);
       setStopping(false);
@@ -563,6 +617,32 @@ export function App({ initialConfig, cwd }: AppProps) {
     pending.resolve(decision);
   }
 
+  function answerQuestion(answer: string): void {
+    const pending = questionRef.current;
+    if (!pending) return;
+    questionRef.current = null;
+    setQuestion(null);
+    addItem({ kind: "notice", text: `Answer: ${answer}` });
+    pending.resolve(answer);
+  }
+
+  function togglePlanMode(): void {
+    if (busyRef.current) {
+      addItem({ kind: "notice", text: "Stop the current task first (esc)." });
+      return;
+    }
+    const next = !planModeRef.current;
+    planModeRef.current = next;
+    setPlanModeState(next);
+    agentRef.current?.setPlanMode(next);
+    addItem({
+      kind: "notice",
+      text: next
+        ? "Plan mode on: read-only. Inspect the workspace, then /plan to implement."
+        : "Plan mode off: file writes and commands are available again.",
+    });
+  }
+
   function stopCurrent(): void {
     if (!busyRef.current) return;
     setStopping(true);
@@ -571,6 +651,12 @@ export function App({ initialConfig, cwd }: AppProps) {
       permissionRef.current = null;
       setPermission(null);
       pending.resolve("deny");
+    }
+    const pendingQuestion = questionRef.current;
+    if (pendingQuestion) {
+      questionRef.current = null;
+      setQuestion(null);
+      pendingQuestion.resolve("The user cancelled the question.");
     }
     turnRef.current?.controller.abort();
   }
@@ -842,6 +928,9 @@ export function App({ initialConfig, cwd }: AppProps) {
       case "settings":
         openSettings("menu");
         break;
+      case "plan":
+        togglePlanMode();
+        break;
       case "update":
         void runUpdate();
         break;
@@ -949,6 +1038,32 @@ export function App({ initialConfig, cwd }: AppProps) {
           decidePermission("always");
         } else if (answer === "n") {
           decidePermission("deny");
+        }
+        return;
+      }
+
+      if (question) {
+        if (key.escape) {
+          answerQuestion("The user cancelled the question.");
+          return;
+        }
+        if (key.upArrow) {
+          setQuestionIndex((value) => Math.max(0, value - 1));
+          return;
+        }
+        if (key.downArrow) {
+          setQuestionIndex((value) => Math.min(question.options.length - 1, value + 1));
+          return;
+        }
+        if (key.return) {
+          const option = question.options[questionIndex];
+          if (option) answerQuestion(option.label);
+          return;
+        }
+        const choice = Number.parseInt(inputValue, 10);
+        if (Number.isInteger(choice) && choice >= 1 && choice <= question.options.length) {
+          const option = question.options[choice - 1];
+          if (option) answerQuestion(option.label);
         }
         return;
       }
@@ -1163,7 +1278,10 @@ export function App({ initialConfig, cwd }: AppProps) {
   return (
     <Box flexDirection="column" height={rows} width="100%">
       <Box paddingX={2} justifyContent="space-between" flexShrink={0}>
-        <Text bold>weocode</Text>
+        <Text bold>
+          weocode
+          {planMode ? <Text bold> · PLAN</Text> : null}
+        </Text>
         <Text dimColor>{singleLine(cwd, Math.max(12, columns - 16))}</Text>
       </Box>
 
@@ -1190,6 +1308,12 @@ export function App({ initialConfig, cwd }: AppProps) {
           {permission ? null : <LiveArea live={live} />}
         </Box>
       </Box>
+
+      {question ? (
+        <Box paddingX={2} flexShrink={0}>
+          <QuestionPanel request={question} index={questionIndex} />
+        </Box>
+      ) : null}
 
       {permission ? (
         <Box paddingX={2} flexShrink={0}>
@@ -1219,11 +1343,13 @@ export function App({ initialConfig, cwd }: AppProps) {
           placeholder={
             permission
               ? "waiting for permission…"
-              : busy
-                ? "weocode is working… (esc to stop)"
-                : "Ask weocode to build something…"
+              : question
+                ? "waiting for your answer…"
+                : busy
+                  ? "weocode is working… (esc to stop)"
+                  : "Ask weocode to build something…"
           }
-          disabled={Boolean(permission)}
+          disabled={Boolean(permission || question)}
         />
       </Box>
 

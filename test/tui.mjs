@@ -151,6 +151,40 @@ const server = http.createServer((req, res) => {
       }
       return;
     }
+    if (/^ASK/i.test(userText)) {
+      if (toolCount === 0) {
+        sse(
+          chunk({
+            role: "assistant",
+            tool_calls: [
+              {
+                index: 0,
+                id: "call_ui_question",
+                type: "function",
+                function: {
+                  name: "question",
+                  arguments:
+                    '{"question":"Which approach?","options":[{"label":"Option A","description":"First way"},{"label":"Option B","description":"Second way"}]}',
+                },
+              },
+            ],
+          }),
+        );
+        finish();
+      } else {
+        const transcript = JSON.stringify(messages);
+        sse(
+          chunk({
+            role: "assistant",
+            content: transcript.includes("User answered: Option B")
+              ? "Picked B."
+              : "Picked something else.",
+          }),
+        );
+        finish();
+      }
+      return;
+    }
     if (/^DENY/i.test(userText)) {
       if (toolCount === 0) {
         sse(
@@ -459,6 +493,18 @@ await check("safe bash command runs without a prompt", async () => {
   resetCursor();
 });
 
+await check("question tool with choices", async () => {
+  await type("ASK me");
+  await press("\r", 100);
+  await waitFor("Which approach?");
+  await press("\u001b[B", 100);
+  await press("\r", 150);
+  await waitFor("Answer: Option B");
+  await waitFor("Picked B.");
+  console.log("ok - question tool");
+  resetCursor();
+});
+
 await check("permission deny", async () => {
   await type("DENY a file");
   await press("\r", 100);
@@ -514,6 +560,17 @@ await check("doctor command", async () => {
   await waitFor("weocode doctor", 15000);
   await waitFor("All checks passed", 15000);
   console.log("ok - doctor command");
+  resetCursor();
+});
+
+await check("plan mode toggles", async () => {
+  await type("/plan");
+  await press("\r", 100);
+  await waitFor("Plan mode on");
+  await type("/plan");
+  await press("\r", 100);
+  await waitFor("Plan mode off");
+  console.log("ok - plan mode");
   resetCursor();
 });
 

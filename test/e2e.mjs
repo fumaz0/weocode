@@ -7,6 +7,7 @@ import { spawn } from "node:child_process";
 import assert from "node:assert/strict";
 import { isSafeBashCommand } from "../dist/tools/safety.js";
 import { loadInstructions } from "../dist/instructions.js";
+import { compactMessages } from "../dist/context.js";
 
 const root = await fsp.mkdtemp(path.join(os.tmpdir(), "weocode-e2e-"));
 const cli = path.resolve("dist/cli.js");
@@ -64,6 +65,23 @@ function sendOpenAI(res, body, scenario) {
       ] }));
     } else {
       sse(openAIChunk({ role: "assistant", content: "Timeout noted." }));
+    }
+  } else if (/LOOKUP/i.test(userText)) {
+    if (toolCount === 0) {
+      sse(openAIChunk({ role: "assistant", tool_calls: [
+        { index: 0, id: "call_search", type: "function", function: { name: "websearch", arguments: '{"query":"weocode"}' } },
+      ] }));
+    } else {
+      sse(openAIChunk({ role: "assistant", content: "Web search done." }));
+    }
+  } else if (/PLANWRITE/i.test(userText)) {
+    if (toolCount === 0) {
+      sse(openAIChunk({ role: "assistant", tool_calls: [
+        { index: 0, id: "call_plan_write", type: "function", function: { name: "write", arguments: '{"filePath":"plan-write.txt","content":"nope\\n"}' } },
+      ] }));
+    } else {
+      const transcript = JSON.stringify(body.messages);
+      sse(openAIChunk({ role: "assistant", content: transcript.includes("plan mode is active") ? "Plan mode blocked the write." : "Write was not blocked." }));
     }
   } else if (/DENY/i.test(userText)) {
     if (toolCount === 0) {
@@ -140,6 +158,16 @@ const server = http.createServer((req, res) => {
   if (req.method === "GET" && req.url === "/update.json") {
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({ version: "99.0.0" }));
+    return;
+  }
+  if (req.method === "GET" && req.url.startsWith("/search")) {
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end(
+      "<html><body>" +
+        '<a rel="nofollow" class="result-link" href="https://example.com/weocode">Example result</a>' +
+        '<td class="result-snippet">A concise snippet about weocode.</td>' +
+        "</body></html>",
+    );
     return;
   }
   if (req.method === "GET" && req.url === "/_state") {
@@ -374,6 +402,55 @@ await check("project instructions reach the system prompt", async () => {
   assert.ok(request);
   const system = request.body.messages.find((message) => message.role === "system")?.content ?? "";
   assert.match(system, /Always use tabs/);
+});
+
+await check("web search tool", async () => {
+  const project = path.join(root, "websearch");
+  const home = path.join(root, "home-websearch");
+  fs.mkdirSync(project, { recursive: true });
+  writeConfig(home, "custom", "mock-model");
+  const result = await runCli(["run", "LOOKUP web info", "-y"], {
+    home,
+    cwd: project,
+    env: { WEOCODE_SEARCH_URL: `http://127.0.0.1:${port}/search` },
+  });
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /Web search done/);
+  const state = await (await fetch(`http://127.0.0.1:${port}/_state`)).json();
+  const request = [...state].reverse().find((entry) => entry.url === "/v1/chat/completions");
+  assert.ok(request);
+  assert.match(JSON.stringify(request.body.messages), /Example result/);
+});
+
+await check("plan mode blocks writes", async () => {
+  const project = path.join(root, "plan");
+  const home = path.join(root, "home-plan");
+  fs.mkdirSync(project, { recursive: true });
+  writeConfig(home, "custom", "mock-model");
+  const result = await runCli(["run", "PLANWRITE test", "--plan", "-y"], {
+    home,
+    cwd: project,
+  });
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /Plan mode blocked the write/);
+  assert.equal(fs.existsSync(path.join(project, "plan-write.txt")), false);
+});
+
+await check("context compaction summarizes old messages", async () => {
+  const messages = [{ role: "system", content: "system" }];
+  for (let index = 0; index < 30; index += 1) {
+    messages.push({ role: "user", content: `question ${index} ` + "x".repeat(300) });
+    messages.push({
+      role: "assistant",
+      content: `answer ${index} ` + "y".repeat(300),
+      toolCalls: [],
+    });
+  }
+  const compacted = compactMessages(messages, { limitTokens: 200, keep: 6 });
+  assert.ok(compacted);
+  assert.ok(compacted.removed > 0);
+  assert.ok(compacted.afterTokens < compacted.beforeTokens);
+  assert.match(compacted.messages[1].content, /Summary of earlier work/);
 });
 
 await check("doctor reports a healthy setup", async () => {

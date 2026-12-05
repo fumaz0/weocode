@@ -14,6 +14,10 @@ Repository: https://github.com/fumaz0/weocode
 - Doctor: `weocode doctor` / `/doctor` checks config, Node, Git, shell, endpoint, models, proxy, sessions, and instructions.
 - Instructions: `AGENTS.md`, `WEOCODE.md`, `CLAUDE.md` from `~/.weocode` and the project tree (root to cwd, stopping at `.git`).
 - Tokens: input/output usage is accumulated per session in the footer and saved in session JSON.
+- Context compaction: `src/context.ts` summarizes older messages when the estimated context exceeds `WEOCODE_CONTEXT_LIMIT` (default 100k).
+- Plan mode: `/plan` and `weocode run --plan` restrict tools to read-only; the Agent also rejects write/edit/bash if the model still calls them.
+- Questions: the `question` tool opens a multiple-choice panel in the TUI and a numbered prompt in `weocode run`.
+- Web search: `websearch` uses DuckDuckGo lite, with `WEOCODE_SEARCH_URL` for tests/forks.
 - Sessions: search, multi-select, and delete from `ctrl+w` → Sessions.
 
 ## Releases

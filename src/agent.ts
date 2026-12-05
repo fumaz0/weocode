@@ -1,16 +1,18 @@
 import type { ActiveConfig } from "./config.js";
 import { buildSystemPrompt } from "./prompt.js";
 import { loadInstructions, type InstructionFile } from "./instructions.js";
+import { compactMessages } from "./context.js";
 import { streamChat } from "./providers/index.js";
 import type { ChatMessage, ToolCall, Usage } from "./providers/types.js";
 import { ProviderError } from "./providers/types.js";
-import { executeTool, getTool, toolDefinitions } from "./tools/index.js";
-import type { PermissionRequest } from "./tools/types.js";
+import { executeTool, getTool, isReadOnlyTool, toolDefinitions } from "./tools/index.js";
+import type { PermissionRequest, QuestionRequest } from "./tools/types.js";
 import type { ToolResult } from "./tools/types.js";
-import { estimateTokens, truncateMiddle } from "./util.js";
+import { estimateTokens, formatTokens, truncateMiddle } from "./util.js";
 
 export type PermissionDecision = "once" | "always" | "deny";
 export type PermissionHandler = (request: PermissionRequest) => Promise<PermissionDecision>;
+export type QuestionHandler = (request: QuestionRequest) => Promise<string>;
 
 export type AgentEvent =
   | { type: "assistant_start" }
@@ -41,6 +43,9 @@ export interface AgentOptions {
   cwd: string;
   maxSteps?: number;
   onPermission?: PermissionHandler;
+  onQuestion?: QuestionHandler;
+  planMode?: boolean;
+  contextLimitTokens?: number;
 }
 
 export interface RunOutcome {
@@ -63,6 +68,9 @@ export class Agent {
   private active: ActiveConfig;
   private maxSteps: number;
   private onPermission?: PermissionHandler;
+  private onQuestion?: QuestionHandler;
+  private planMode: boolean;
+  private contextLimitTokens: number;
   private approvals = new Set<string>();
   private system: string;
   private instructions: InstructionFile[] = [];
@@ -73,9 +81,22 @@ export class Agent {
     this.cwd = options.cwd;
     this.maxSteps = options.maxSteps ?? 80;
     this.onPermission = options.onPermission;
+    this.onQuestion = options.onQuestion;
+    this.planMode = options.planMode ?? false;
+    this.contextLimitTokens =
+      options.contextLimitTokens ?? (Number(process.env.WEOCODE_CONTEXT_LIMIT) || 100_000);
     this.system = buildSystemPrompt({ cwd: options.cwd, model: options.active.model });
     this.refreshSystem();
     this.messages = [{ role: "system", content: this.system }];
+  }
+
+  setPlanMode(value: boolean): void {
+    this.planMode = value;
+    this.refreshSystem();
+  }
+
+  get isPlanMode(): boolean {
+    return this.planMode;
   }
 
   private refreshSystem(): void {
@@ -84,6 +105,7 @@ export class Agent {
       cwd: this.cwd,
       model: this.active.model,
       instructions: this.instructions,
+      planMode: this.planMode,
     });
     if (this.messages?.[0]?.role === "system") {
       this.messages[0] = { role: "system", content: this.system };
@@ -122,7 +144,6 @@ export class Agent {
     this.refreshSystem();
     this.messages.push({ role: "user", content: userText });
     let steps = 0;
-    let trimmed = false;
 
     try {
       for (;;) {
@@ -137,6 +158,17 @@ export class Agent {
         steps++;
         onEvent({ type: "assistant_start" });
 
+        const compaction = compactMessages(this.messages, {
+          limitTokens: this.contextLimitTokens,
+        });
+        if (compaction) {
+          this.messages = compaction.messages;
+          onEvent({
+            type: "notice",
+            message: `Compacted ${compaction.removed} earlier messages to save context (${formatTokens(compaction.beforeTokens)} → ${formatTokens(compaction.afterTokens)} tokens).`,
+          });
+        }
+
         const estimatedInput = estimateTokens(
           this.system + this.messages.map((message) => JSON.stringify(message)).join("\n"),
         );
@@ -146,7 +178,7 @@ export class Agent {
             model: this.active.model,
             system: this.system,
             messages: this.messages,
-            tools: toolDefinitions(),
+            tools: toolDefinitions({ planMode: this.planMode }),
             signal,
           },
           {
@@ -214,6 +246,12 @@ export class Agent {
                 .join(", ")}.`,
               isError: true,
             };
+          } else if (this.planMode && !isReadOnlyTool(call.name)) {
+            outcome = {
+              content:
+                "Error: plan mode is active. Do not modify files or run non-read-only commands. Inspect the workspace, ask questions, and present a plan instead.",
+              isError: true,
+            };
           } else {
             let permitted = true;
             const request = tool.approval?.(call.input, { cwd: this.cwd, signal });
@@ -232,7 +270,11 @@ export class Agent {
               }
             }
             if (permitted) {
-              outcome = await executeTool(call.name, call.input, { cwd: this.cwd, signal });
+              outcome = await executeTool(call.name, call.input, {
+                cwd: this.cwd,
+                signal,
+                askQuestion: this.onQuestion,
+              });
             } else {
               outcome = outcome!;
             }
@@ -257,18 +299,8 @@ export class Agent {
             durationMs,
           });
         }
-
-        if (this.messages.length > 8) {
-          trimmed = this.trimHistory() || trimmed;
-        }
       }
 
-      if (trimmed) {
-        onEvent({
-          type: "notice",
-          message: "Older conversation context was trimmed to stay within the model limit.",
-        });
-      }
       onEvent({ type: "done", steps });
       return { status: "ok", steps };
     } catch (error) {
@@ -315,32 +347,5 @@ export class Agent {
         isError: true,
       });
     }
-  }
-
-  private messageSize(): number {
-    let size = 0;
-    for (const message of this.messages) {
-      if (message.role === "system" || message.role === "user") size += message.content.length;
-      else if (message.role === "assistant") {
-        size += message.content.length + message.toolCalls.length * 200;
-      } else {
-        size += message.content.length;
-      }
-    }
-    return size;
-  }
-
-  private trimHistory(): boolean {
-    const limit = 400_000;
-    if (this.messageSize() <= limit) return false;
-    let index = 1;
-    let removed = false;
-    while (this.messageSize() > limit && index < this.messages.length - 4) {
-      let end = index + 1;
-      while (end < this.messages.length && this.messages[end]!.role !== "user") end++;
-      this.messages.splice(index, end - index);
-      removed = true;
-    }
-    return removed;
   }
 }
