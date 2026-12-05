@@ -1,8 +1,9 @@
 import { buildSystemPrompt } from "./prompt.js";
+import { loadInstructions } from "./instructions.js";
 import { streamChat } from "./providers/index.js";
 import { ProviderError } from "./providers/types.js";
 import { executeTool, getTool, toolDefinitions } from "./tools/index.js";
-import { truncateMiddle } from "./util.js";
+import { estimateTokens, truncateMiddle } from "./util.js";
 function abortError() {
     const error = new Error("Operation aborted");
     error.name = "AbortError";
@@ -18,6 +19,7 @@ export class Agent {
     onPermission;
     approvals = new Set();
     system;
+    instructions = [];
     messages;
     constructor(options) {
         this.active = options.active;
@@ -25,9 +27,22 @@ export class Agent {
         this.maxSteps = options.maxSteps ?? 80;
         this.onPermission = options.onPermission;
         this.system = buildSystemPrompt({ cwd: options.cwd, model: options.active.model });
+        this.refreshSystem();
         this.messages = [{ role: "system", content: this.system }];
     }
+    refreshSystem() {
+        this.instructions = loadInstructions(this.cwd);
+        this.system = buildSystemPrompt({
+            cwd: this.cwd,
+            model: this.active.model,
+            instructions: this.instructions,
+        });
+        if (this.messages?.[0]?.role === "system") {
+            this.messages[0] = { role: "system", content: this.system };
+        }
+    }
     reset() {
+        this.refreshSystem();
         this.messages = [{ role: "system", content: this.system }];
         this.approvals.clear();
     }
@@ -41,15 +56,13 @@ export class Agent {
     }
     setActive(active) {
         this.active = active;
-        this.system = buildSystemPrompt({ cwd: this.cwd, model: active.model });
-        if (this.messages[0]?.role === "system") {
-            this.messages[0] = { role: "system", content: this.system };
-        }
+        this.refreshSystem();
     }
     get activeConfig() {
         return this.active;
     }
     async run(userText, signal, onEvent) {
+        this.refreshSystem();
         this.messages.push({ role: "user", content: userText });
         let steps = 0;
         let trimmed = false;
@@ -66,6 +79,7 @@ export class Agent {
                 }
                 steps++;
                 onEvent({ type: "assistant_start" });
+                const estimatedInput = estimateTokens(this.system + this.messages.map((message) => JSON.stringify(message)).join("\n"));
                 const result = await streamChat(this.active, {
                     model: this.active.model,
                     system: this.system,
@@ -84,13 +98,20 @@ export class Agent {
                     reasoning: result.reasoning,
                     toolCalls: result.toolCalls,
                 };
+                const estimatedOutput = estimateTokens(result.text +
+                    (result.reasoning ?? "") +
+                    result.toolCalls.map((call) => call.rawArguments ?? "").join(""));
+                const usage = {
+                    inputTokens: result.usage?.inputTokens ?? estimatedInput,
+                    outputTokens: result.usage?.outputTokens ?? estimatedOutput,
+                };
                 this.messages.push(assistantMessage);
                 onEvent({
                     type: "assistant_done",
                     text: result.text,
                     reasoning: result.reasoning,
                     toolCalls: result.toolCalls,
-                    usage: result.usage,
+                    usage,
                 });
                 if (result.stopReason === "length" || result.stopReason === "max_tokens") {
                     onEvent({

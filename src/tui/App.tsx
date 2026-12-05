@@ -21,9 +21,10 @@ import {
 import { getTool } from "../tools/index.js";
 import { fetchModels } from "../models.js";
 import { checkForUpdate, runSelfUpdate, type UpdateInfo } from "../update.js";
+import { formatDoctor, runDoctor } from "../doctor.js";
 import type { PermissionRequest } from "../tools/types.js";
-import type { ChatMessage, ToolCall } from "../providers/types.js";
-import { formatDuration, sanitizeTerminalText, singleLine } from "../util.js";
+import type { ChatMessage, ToolCall, Usage } from "../providers/types.js";
+import { formatDuration, formatTokens, sanitizeTerminalText, singleLine } from "../util.js";
 import { VERSION } from "../version.js";
 import { InputBox } from "./InputBox.js";
 import { Logo } from "./Logo.js";
@@ -147,6 +148,7 @@ const HELP_TEXT = `**Commands**
 - \`/clear\` — clear the conversation (alias for /new)
 - \`/sessions\` — open the saved sessions list
 - \`/settings\` — open the settings menu
+- \`/doctor\` — check config, network, tools, and instructions
 - \`/update\` — check for and install a newer weocode
 - \`/model\` — list models from the provider endpoint
 - \`/model <name>\` — switch the active model
@@ -256,6 +258,9 @@ export function App({ initialConfig, cwd }: AppProps) {
   const pendingHistoryRef = useRef<ChatMessage[] | null>(null);
   const restoredRef = useRef(false);
 
+  const [usage, setUsage] = useState<{ input: number; output: number }>({ input: 0, output: 0 });
+  const usageRef = useRef({ input: 0, output: 0 });
+
   const [input, setInput] = useState("");
   const [cursor, setCursor] = useState(0);
   const inputRef = useRef({ text: "", cursor: 0 });
@@ -318,10 +323,12 @@ export function App({ initialConfig, cwd }: AppProps) {
     setMessages(stored.items);
     itemIdRef.current = stored.items.reduce((max, item) => Math.max(max, item.id), 0) + 1;
     pendingHistoryRef.current = stored.messages;
+    restoreUsage(stored.usage);
     setScrollRequest(Number.POSITIVE_INFINITY);
   }, [config, cwd]);
 
   useEffect(() => {
+    if (process.env.WEOCODE_DISABLE_UPDATE_CHECK === "1") return;
     if (updateCheckedRef.current || !config || !isConfigUsable(config)) return;
     updateCheckedRef.current = true;
     let cancelled = false;
@@ -344,6 +351,28 @@ export function App({ initialConfig, cwd }: AppProps) {
     inputRef.current = { text, cursor: nextCursor };
     setInput(text);
     setCursor(nextCursor);
+  }
+
+  function resetUsage(): void {
+    usageRef.current = { input: 0, output: 0 };
+    setUsage({ input: 0, output: 0 });
+  }
+
+  function restoreUsage(next: Usage | undefined): void {
+    usageRef.current = {
+      input: next?.inputTokens ?? 0,
+      output: next?.outputTokens ?? 0,
+    };
+    setUsage({ ...usageRef.current });
+  }
+
+  function addUsage(next: Usage | undefined): void {
+    if (!next) return;
+    usageRef.current = {
+      input: usageRef.current.input + (next.inputTokens ?? 0),
+      output: usageRef.current.output + (next.outputTokens ?? 0),
+    };
+    setUsage({ ...usageRef.current });
   }
 
   function resetLive(): void {
@@ -419,6 +448,10 @@ export function App({ initialConfig, cwd }: AppProps) {
         model: activeConfig.model,
         cwd,
         messageCount: agent.messages.filter((message) => message.role !== "system").length,
+        usage: {
+          inputTokens: usageRef.current.input,
+          outputTokens: usageRef.current.output,
+        },
         messages: agent.messages,
         items: messagesRef.current.slice(-400).map((item) =>
           item.kind === "tool" && item.output && item.output.length > 8_000
@@ -451,6 +484,7 @@ export function App({ initialConfig, cwd }: AppProps) {
         scheduleLiveFlush();
         break;
       case "assistant_done":
+        if (event.usage) addUsage(event.usage);
         if (event.text.trim()) {
           addItem({ kind: "assistant", text: event.text });
         }
@@ -601,6 +635,7 @@ export function App({ initialConfig, cwd }: AppProps) {
     sessionTitleRef.current = "New session";
     messagesRef.current = [];
     setMessages([]);
+    resetUsage();
     setScrollRequest(Number.POSITIVE_INFINITY);
     setScreen("chat");
   }
@@ -629,13 +664,14 @@ export function App({ initialConfig, cwd }: AppProps) {
     itemIdRef.current = stored.items.reduce((max, item) => Math.max(max, item.id), 0) + 1;
     agentRef.current = null;
     pendingHistoryRef.current = stored.messages;
+    restoreUsage(stored.usage);
     setScrollRequest(Number.POSITIVE_INFINITY);
     setScreen("chat");
   }
 
-  function removeSession(id: string): void {
-    deleteSession(id);
-    if (id === sessionIdRef.current) {
+  function removeSessions(ids: string[]): void {
+    for (const id of ids) deleteSession(id);
+    if (ids.includes(sessionIdRef.current)) {
       agentRef.current = null;
       pendingHistoryRef.current = null;
       sessionIdRef.current = newSessionId();
@@ -644,6 +680,7 @@ export function App({ initialConfig, cwd }: AppProps) {
       sessionTitleRef.current = "New session";
       messagesRef.current = [];
       setMessages([]);
+      resetUsage();
     }
   }
 
@@ -720,6 +757,20 @@ export function App({ initialConfig, cwd }: AppProps) {
     }
   }
 
+  async function showDoctor(): Promise<void> {
+    addItem({ kind: "info", text: "Running doctor…" });
+    const report = await runDoctor({ cwd });
+    addItem(
+      report.ok
+        ? { kind: "info", text: formatDoctor(report) }
+        : {
+            kind: "error",
+            message: formatDoctor(report),
+            hint: "Fix the failed checks above, then run /doctor again.",
+          },
+    );
+  }
+
   async function runUpdate(): Promise<void> {
     if (busyRef.current || permissionRef.current || updatingRef.current) return;
     updatingRef.current = true;
@@ -794,6 +845,9 @@ export function App({ initialConfig, cwd }: AppProps) {
       case "update":
         void runUpdate();
         break;
+      case "doctor":
+        void showDoctor();
+        break;
       case "sessions":
         openSettings("sessions");
         break;
@@ -841,6 +895,7 @@ export function App({ initialConfig, cwd }: AppProps) {
     sessionTitleRef.current = "New session";
     messagesRef.current = [];
     setMessages([]);
+    resetUsage();
     setScrollRequest(Number.POSITIVE_INFINITY);
     setScreen(setupReturnRef.current);
     setupReturnRef.current = "chat";
@@ -1053,7 +1108,7 @@ export function App({ initialConfig, cwd }: AppProps) {
         onConnectProvider={(providerId) => openSetup(providerId)}
         onLoadSession={loadSessionById}
         onNewSession={startNewSession}
-        onDeleteSession={removeSession}
+        onDeleteSessions={removeSessions}
         onClose={() => setScreen("chat")}
       />
     );
@@ -1100,6 +1155,10 @@ export function App({ initialConfig, cwd }: AppProps) {
       : busy
         ? `esc stop · ctrl+c abort${scrollHint}`
         : `enter send · shift+enter newline · ctrl+w settings${scrollHint}`;
+  const tokenLabel =
+    usage.input + usage.output > 0
+      ? `↑${formatTokens(usage.input)} ↓${formatTokens(usage.output)} · `
+      : "";
 
   return (
     <Box flexDirection="column" height={rows} width="100%">
@@ -1177,6 +1236,7 @@ export function App({ initialConfig, cwd }: AppProps) {
                 {symbols.up} v{updateInfo.latest} · /update ·{" "}
               </Text>
             ) : null}
+            {tokenLabel}
             {active.providerName} · {singleLine(active.model, 24)} · v{VERSION}
           </Text>
         ) : (
@@ -1185,6 +1245,8 @@ export function App({ initialConfig, cwd }: AppProps) {
               <Text bold>
                 {symbols.up} v{updateInfo.latest} · /update
               </Text>
+            ) : tokenLabel ? (
+              <Text>{tokenLabel.replace(/ · $/, "")}</Text>
             ) : (
               <Text>v{VERSION}</Text>
             )}

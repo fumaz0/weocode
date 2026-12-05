@@ -6,7 +6,8 @@ import { createConfig, getActiveConfig, isConfigUsable, saveConfig, } from "../c
 import { getTool } from "../tools/index.js";
 import { fetchModels } from "../models.js";
 import { checkForUpdate, runSelfUpdate } from "../update.js";
-import { formatDuration, sanitizeTerminalText, singleLine } from "../util.js";
+import { formatDoctor, runDoctor } from "../doctor.js";
+import { formatDuration, formatTokens, sanitizeTerminalText, singleLine } from "../util.js";
 import { VERSION } from "../version.js";
 import { InputBox } from "./InputBox.js";
 import { Logo } from "./Logo.js";
@@ -69,6 +70,7 @@ const HELP_TEXT = `**Commands**
 - \`/clear\` — clear the conversation (alias for /new)
 - \`/sessions\` — open the saved sessions list
 - \`/settings\` — open the settings menu
+- \`/doctor\` — check config, network, tools, and instructions
 - \`/update\` — check for and install a newer weocode
 - \`/model\` — list models from the provider endpoint
 - \`/model <name>\` — switch the active model
@@ -113,6 +115,8 @@ export function App({ initialConfig, cwd }) {
     const sessionTitleRef = useRef("New session");
     const pendingHistoryRef = useRef(null);
     const restoredRef = useRef(false);
+    const [usage, setUsage] = useState({ input: 0, output: 0 });
+    const usageRef = useRef({ input: 0, output: 0 });
     const [input, setInput] = useState("");
     const [cursor, setCursor] = useState(0);
     const inputRef = useRef({ text: "", cursor: 0 });
@@ -164,9 +168,12 @@ export function App({ initialConfig, cwd }) {
         setMessages(stored.items);
         itemIdRef.current = stored.items.reduce((max, item) => Math.max(max, item.id), 0) + 1;
         pendingHistoryRef.current = stored.messages;
+        restoreUsage(stored.usage);
         setScrollRequest(Number.POSITIVE_INFINITY);
     }, [config, cwd]);
     useEffect(() => {
+        if (process.env.WEOCODE_DISABLE_UPDATE_CHECK === "1")
+            return;
         if (updateCheckedRef.current || !config || !isConfigUsable(config))
             return;
         updateCheckedRef.current = true;
@@ -189,6 +196,26 @@ export function App({ initialConfig, cwd }) {
         inputRef.current = { text, cursor: nextCursor };
         setInput(text);
         setCursor(nextCursor);
+    }
+    function resetUsage() {
+        usageRef.current = { input: 0, output: 0 };
+        setUsage({ input: 0, output: 0 });
+    }
+    function restoreUsage(next) {
+        usageRef.current = {
+            input: next?.inputTokens ?? 0,
+            output: next?.outputTokens ?? 0,
+        };
+        setUsage({ ...usageRef.current });
+    }
+    function addUsage(next) {
+        if (!next)
+            return;
+        usageRef.current = {
+            input: usageRef.current.input + (next.inputTokens ?? 0),
+            output: usageRef.current.output + (next.outputTokens ?? 0),
+        };
+        setUsage({ ...usageRef.current });
     }
     function resetLive() {
         if (flushTimerRef.current) {
@@ -261,6 +288,10 @@ export function App({ initialConfig, cwd }) {
                 model: activeConfig.model,
                 cwd,
                 messageCount: agent.messages.filter((message) => message.role !== "system").length,
+                usage: {
+                    inputTokens: usageRef.current.input,
+                    outputTokens: usageRef.current.output,
+                },
                 messages: agent.messages,
                 items: messagesRef.current.slice(-400).map((item) => item.kind === "tool" && item.output && item.output.length > 8_000
                     ? { ...item, output: `${item.output.slice(0, 8_000)}\n… truncated` }
@@ -291,6 +322,8 @@ export function App({ initialConfig, cwd }) {
                 scheduleLiveFlush();
                 break;
             case "assistant_done":
+                if (event.usage)
+                    addUsage(event.usage);
                 if (event.text.trim()) {
                     addItem({ kind: "assistant", text: event.text });
                 }
@@ -439,6 +472,7 @@ export function App({ initialConfig, cwd }) {
         sessionTitleRef.current = "New session";
         messagesRef.current = [];
         setMessages([]);
+        resetUsage();
         setScrollRequest(Number.POSITIVE_INFINITY);
         setScreen("chat");
     }
@@ -465,12 +499,14 @@ export function App({ initialConfig, cwd }) {
         itemIdRef.current = stored.items.reduce((max, item) => Math.max(max, item.id), 0) + 1;
         agentRef.current = null;
         pendingHistoryRef.current = stored.messages;
+        restoreUsage(stored.usage);
         setScrollRequest(Number.POSITIVE_INFINITY);
         setScreen("chat");
     }
-    function removeSession(id) {
-        deleteSession(id);
-        if (id === sessionIdRef.current) {
+    function removeSessions(ids) {
+        for (const id of ids)
+            deleteSession(id);
+        if (ids.includes(sessionIdRef.current)) {
             agentRef.current = null;
             pendingHistoryRef.current = null;
             sessionIdRef.current = newSessionId();
@@ -479,6 +515,7 @@ export function App({ initialConfig, cwd }) {
             sessionTitleRef.current = "New session";
             messagesRef.current = [];
             setMessages([]);
+            resetUsage();
         }
     }
     function openSettings(mode = "menu") {
@@ -555,6 +592,17 @@ export function App({ initialConfig, cwd }) {
                 message: `Could not load models: ${error.message}`,
             });
         }
+    }
+    async function showDoctor() {
+        addItem({ kind: "info", text: "Running doctor…" });
+        const report = await runDoctor({ cwd });
+        addItem(report.ok
+            ? { kind: "info", text: formatDoctor(report) }
+            : {
+                kind: "error",
+                message: formatDoctor(report),
+                hint: "Fix the failed checks above, then run /doctor again.",
+            });
     }
     async function runUpdate() {
         if (busyRef.current || permissionRef.current || updatingRef.current)
@@ -634,6 +682,9 @@ export function App({ initialConfig, cwd }) {
             case "update":
                 void runUpdate();
                 break;
+            case "doctor":
+                void showDoctor();
+                break;
             case "sessions":
                 openSettings("sessions");
                 break;
@@ -681,6 +732,7 @@ export function App({ initialConfig, cwd }) {
         sessionTitleRef.current = "New session";
         messagesRef.current = [];
         setMessages([]);
+        resetUsage();
         setScrollRequest(Number.POSITIVE_INFINITY);
         setScreen(setupReturnRef.current);
         setupReturnRef.current = "chat";
@@ -863,7 +915,7 @@ export function App({ initialConfig, cwd }) {
                 : undefined }));
     }
     if (screen === "settings" && active && config) {
-        return (_jsx(Settings, { active: active, config: config, sessionId: sessionId, initialMode: settingsMode, onChangeModel: (model) => switchModel(model, true), onConnectProvider: (providerId) => openSetup(providerId), onLoadSession: loadSessionById, onNewSession: startNewSession, onDeleteSession: removeSession, onClose: () => setScreen("chat") }));
+        return (_jsx(Settings, { active: active, config: config, sessionId: sessionId, initialMode: settingsMode, onChangeModel: (model) => switchModel(model, true), onConnectProvider: (providerId) => openSetup(providerId), onLoadSession: loadSessionById, onNewSession: startNewSession, onDeleteSessions: removeSessions, onClose: () => setScreen("chat") }));
     }
     if (!active) {
         return (_jsxs(Box, { paddingX: 1, children: [_jsx(Text, { bold: true, children: "weocode" }), _jsx(Text, { dimColor: true, children: " \u2014 no configuration. Run `weocode setup`." })] }));
@@ -888,9 +940,12 @@ export function App({ initialConfig, cwd }) {
         : busy
             ? `esc stop · ctrl+c abort${scrollHint}`
             : `enter send · shift+enter newline · ctrl+w settings${scrollHint}`;
+    const tokenLabel = usage.input + usage.output > 0
+        ? `↑${formatTokens(usage.input)} ↓${formatTokens(usage.output)} · `
+        : "";
     return (_jsxs(Box, { flexDirection: "column", height: rows, width: "100%", children: [_jsxs(Box, { paddingX: 2, justifyContent: "space-between", flexShrink: 0, children: [_jsx(Text, { bold: true, children: "weocode" }), _jsx(Text, { dimColor: true, children: singleLine(cwd, Math.max(12, columns - 16)) })] }), _jsx(Box, { ref: viewportRef, flexGrow: 1, minHeight: 0, overflow: "hidden", contentOffsetY: scrollTop, flexDirection: "column", children: _jsxs(Box, { ref: contentRef, flexDirection: "column", flexShrink: 0, paddingX: 2, children: [messages.length > visibleMessages.length ? (_jsx(Box, { marginTop: 1, children: _jsxs(Text, { dimColor: true, children: [symbols.ellipsis, " ", messages.length - visibleMessages.length, " earlier messages are hidden"] }) })) : null, visibleMessages.map((item) => (_jsx(ItemView, { item: item }, item.id))), permission ? null : _jsx(LiveArea, { live: live })] }) }), permission ? (_jsx(Box, { paddingX: 2, flexShrink: 0, children: _jsx(PermissionPanel, { request: permission }) })) : null, busy && !permission ? (_jsxs(Box, { paddingX: 2, flexShrink: 0, children: [_jsx(Spinner, {}), _jsxs(Text, { dimColor: true, children: [" ", activity, "\u2026 "] }), _jsx(Elapsed, { startedAt: turnStartedAt })] })) : null, updateProgress ? (_jsxs(Box, { paddingX: 2, flexShrink: 0, children: [_jsx(Spinner, {}), _jsxs(Text, { dimColor: true, children: [" ", updateProgress] })] })) : null, _jsx(Box, { paddingX: 2, marginTop: permission || busy ? 0 : 1, flexShrink: 0, children: _jsx(InputBox, { value: input, cursor: cursor, placeholder: permission
                         ? "waiting for permission…"
                         : busy
                             ? "weocode is working… (esc to stop)"
-                            : "Ask weocode to build something…", disabled: Boolean(permission) }) }), _jsxs(Box, { paddingX: 2, justifyContent: "space-between", flexShrink: 0, children: [_jsx(Text, { dimColor: true, children: hints }), columns >= 100 ? (_jsxs(Text, { dimColor: true, children: [updateInfo ? (_jsxs(Text, { bold: true, children: [symbols.up, " v", updateInfo.latest, " \u00B7 /update \u00B7", " "] })) : null, active.providerName, " \u00B7 ", singleLine(active.model, 24), " \u00B7 v", VERSION] })) : (_jsx(Text, { dimColor: true, children: updateInfo ? (_jsxs(Text, { bold: true, children: [symbols.up, " v", updateInfo.latest, " \u00B7 /update"] })) : (_jsxs(Text, { children: ["v", VERSION] })) }))] })] }));
+                            : "Ask weocode to build something…", disabled: Boolean(permission) }) }), _jsxs(Box, { paddingX: 2, justifyContent: "space-between", flexShrink: 0, children: [_jsx(Text, { dimColor: true, children: hints }), columns >= 100 ? (_jsxs(Text, { dimColor: true, children: [updateInfo ? (_jsxs(Text, { bold: true, children: [symbols.up, " v", updateInfo.latest, " \u00B7 /update \u00B7", " "] })) : null, tokenLabel, active.providerName, " \u00B7 ", singleLine(active.model, 24), " \u00B7 v", VERSION] })) : (_jsx(Text, { dimColor: true, children: updateInfo ? (_jsxs(Text, { bold: true, children: [symbols.up, " v", updateInfo.latest, " \u00B7 /update"] })) : tokenLabel ? (_jsx(Text, { children: tokenLabel.replace(/ · $/, "") })) : (_jsxs(Text, { children: ["v", VERSION] })) }))] })] }));
 }

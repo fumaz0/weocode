@@ -61,6 +61,9 @@ function readSummary(file) {
         if (!isSummary(data))
             return null;
         const record = data;
+        const usageRecord = typeof record.usage === "object" && record.usage !== null
+            ? record.usage
+            : undefined;
         return {
             id: data.id,
             title: data.title,
@@ -70,6 +73,14 @@ function readSummary(file) {
             model: typeof record.model === "string" ? record.model : "",
             cwd: typeof record.cwd === "string" ? record.cwd : "",
             messageCount: typeof record.messageCount === "number" ? record.messageCount : 0,
+            usage: usageRecord &&
+                (typeof usageRecord.inputTokens === "number" ||
+                    typeof usageRecord.outputTokens === "number")
+                ? {
+                    inputTokens: typeof usageRecord.inputTokens === "number" ? usageRecord.inputTokens : undefined,
+                    outputTokens: typeof usageRecord.outputTokens === "number" ? usageRecord.outputTokens : undefined,
+                }
+                : undefined,
         };
     }
     catch {

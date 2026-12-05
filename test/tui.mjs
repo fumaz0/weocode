@@ -323,6 +323,7 @@ await check("send message and stream reply", async () => {
   await type("hello");
   await press("\r", 100);
   await waitFor("mock reply");
+  await waitFor("↓", 5000);
   await waitFor("v9.9.9 · /update", 20000);
   expectSince("update footer", "v9.9.9");
   console.log("ok - send message and stream reply");
@@ -355,10 +356,34 @@ await check("sessions list and load", async () => {
   await press("\r", 200);
   await waitFor("Sessions");
   await waitFor("hello");
+  await press(" ", 100);
+  await waitFor("1 selected");
+  await press(" ", 100);
   await press("\r", 300);
   await waitFor("Ask weocode");
   expectSince("sessions loaded", "mock reply");
   console.log("ok - sessions list and load");
+  resetCursor();
+});
+
+await check("delete a session", async () => {
+  await press("\u0017", 200);
+  await waitFor("weocode · settings");
+  await press("\u001b[B", 80);
+  await press("\u001b[B", 80);
+  await press("\r", 200);
+  await waitFor("Sessions");
+  await press(" ", 100);
+  await waitFor("1 selected");
+  await press("d", 100);
+  await waitFor("Delete 1 session?");
+  await press("d", 150);
+  await waitFor("0 saved", 4000);
+  await press("\u001b", 150);
+  await waitFor("Model");
+  await press("\u001b", 150);
+  await waitFor("Ask weocode");
+  console.log("ok - session delete");
   resetCursor();
 });
 
@@ -480,6 +505,15 @@ await check("clear command", async () => {
   await press("\r", 100);
   await waitFor("terminal coding agent");
   console.log("ok - clear command");
+  resetCursor();
+});
+
+await check("doctor command", async () => {
+  await type("/doctor");
+  await press("\r", 100);
+  await waitFor("weocode doctor", 15000);
+  await waitFor("All checks passed", 15000);
+  console.log("ok - doctor command");
   resetCursor();
 });
 

@@ -8,6 +8,7 @@ import { App } from "./tui/App.js";
 import { Onboarding } from "./tui/Onboarding.js";
 import { fetchModels, ModelListError } from "./models.js";
 import { checkForUpdate, runSelfUpdate } from "./update.js";
+import { formatDoctor, runDoctor } from "./doctor.js";
 import { VERSION } from "./version.js";
 import { maskSecret, sanitizeTerminalText, singleLine } from "./util.js";
 const HELP = `weocode — a terminal coding agent
@@ -17,6 +18,7 @@ Usage
   weocode run <prompt>       run a single task non-interactively
   weocode setup              configure provider, API key, and model
   weocode models             list models from the active endpoint
+  weocode doctor             check config, network, tools, and instructions
   weocode update [--check]   check for and install a newer weocode
   weocode config             show the active configuration
 
@@ -81,6 +83,12 @@ async function modelsCommand() {
         }
         process.exitCode = 1;
     }
+}
+async function doctorCommand() {
+    const report = await runDoctor({ cwd: process.cwd() });
+    console.log(formatDoctor(report));
+    if (!report.ok)
+        process.exitCode = 1;
 }
 async function updateCommand(checkOnly, force) {
     console.log("Checking for updates…");
@@ -347,6 +355,10 @@ async function main() {
     }
     if (command === "models") {
         await modelsCommand();
+        return;
+    }
+    if (command === "doctor") {
+        await doctorCommand();
         return;
     }
     if (command === "update") {

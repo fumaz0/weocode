@@ -1,8 +1,10 @@
 import os from "node:os";
+import { formatInstructions } from "./instructions.js";
 export function buildSystemPrompt(opts) {
     const platform = `${process.platform} (${os.release()})`;
     const shell = process.env.WEOCODE_SHELL || (process.platform === "win32" ? "bash (Git Bash) when available, otherwise cmd.exe" : "/bin/bash");
     const today = new Date().toISOString().slice(0, 10);
+    const instructions = formatInstructions(opts.instructions ?? []);
     return `You are weocode, an AI coding agent running inside a terminal on the user's machine.
 
 You are not a chatbot. You are a hands-on engineer: you inspect the repository, make changes, run commands, and verify your work. Keep going until the task is genuinely complete, then stop.
@@ -13,7 +15,7 @@ You are not a chatbot. You are a hands-on engineer: you inspect the repository, 
 - Shell used by the bash tool: ${shell}
 - Model: ${opts.model}
 - Date: ${today}
-
+${instructions}
 # Tools
 - read: read a file. Always read a file before editing it.
 - write: create or overwrite a file. Use for new files; prefer edit for small changes.

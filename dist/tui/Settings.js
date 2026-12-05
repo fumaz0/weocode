@@ -4,7 +4,7 @@ import { Box, Text, useInput, useWindowSize } from "ink";
 import { PROVIDERS } from "../config.js";
 import { fetchModels } from "../models.js";
 import { listSessions } from "../sessions.js";
-import { singleLine } from "../util.js";
+import { singleLine, formatTokens } from "../util.js";
 import { MAX_VISIBLE_LIST, spinnerFrames, symbols } from "./theme.js";
 function Spinner() {
     const [frame, setFrame] = useState(0);
@@ -45,7 +45,7 @@ function providerState(config, providerId) {
         return "connected";
     return "off";
 }
-export function Settings({ active, config, sessionId, initialMode = "menu", onChangeModel, onConnectProvider, onLoadSession, onNewSession, onDeleteSession, onClose, }) {
+export function Settings({ active, config, sessionId, initialMode = "menu", onChangeModel, onConnectProvider, onLoadSession, onNewSession, onDeleteSessions, onClose, }) {
     const { columns, rows } = useWindowSize();
     const [mode, setMode] = useState(initialMode);
     const [menuIndex, setMenuIndex] = useState(0);
@@ -58,6 +58,9 @@ export function Settings({ active, config, sessionId, initialMode = "menu", onCh
     const [retry, setRetry] = useState(0);
     const [sessions, setSessions] = useState([]);
     const [sessionIndex, setSessionIndex] = useState(0);
+    const [sessionFilter, setSessionFilter] = useState("");
+    const [sessionFiltering, setSessionFiltering] = useState(false);
+    const [sessionSelected, setSessionSelected] = useState(new Set());
     const [pendingDelete, setPendingDelete] = useState(null);
     const [providerIndex, setProviderIndex] = useState(0);
     const fetchSeq = useRef(0);
@@ -73,6 +76,14 @@ export function Settings({ active, config, sessionId, initialMode = "menu", onCh
             return modelOptions;
         return modelOptions.filter((id) => id.toLowerCase().includes(needle));
     }, [modelOptions, modelFilter]);
+    const visibleSessions = useMemo(() => {
+        const needle = sessionFilter.trim().toLowerCase();
+        if (!needle)
+            return sessions;
+        return sessions.filter((session) => session.title.toLowerCase().includes(needle) ||
+            session.model.toLowerCase().includes(needle) ||
+            session.cwd.toLowerCase().includes(needle));
+    }, [sessions, sessionFilter]);
     useEffect(() => {
         if (mode !== "models")
             return;
@@ -112,9 +123,17 @@ export function Settings({ active, config, sessionId, initialMode = "menu", onCh
     useEffect(() => {
         setModelIndex(0);
     }, [modelFilter]);
+    useEffect(() => {
+        setSessionIndex(0);
+    }, [sessionFilter]);
     function refreshSessions() {
         const list = listSessions();
         setSessions(list);
+        const ids = new Set(list.map((session) => session.id));
+        setSessionSelected((current) => {
+            const next = new Set([...current].filter((id) => ids.has(id)));
+            return next.size === current.size ? current : next;
+        });
         setSessionIndex((index) => Math.min(index, Math.max(0, list.length - 1)));
     }
     useEffect(() => {
@@ -135,6 +154,9 @@ export function Settings({ active, config, sessionId, initialMode = "menu", onCh
         }
         if (item === "Sessions") {
             setPendingDelete(null);
+            setSessionFilter("");
+            setSessionFiltering(false);
+            setSessionSelected(new Set());
             setMode("sessions");
             return;
         }
@@ -153,7 +175,7 @@ export function Settings({ active, config, sessionId, initialMode = "menu", onCh
         setMode("menu");
     }
     function selectSession() {
-        const session = sessions[sessionIndex];
+        const session = visibleSessions[sessionIndex];
         if (!session)
             return;
         onLoadSession(session.id);
@@ -239,8 +261,9 @@ export function Settings({ active, config, sessionId, initialMode = "menu", onCh
         // sessions
         if (pendingDelete) {
             if (input.toLowerCase() === "d" || key.return) {
-                onDeleteSession(pendingDelete);
+                onDeleteSessions(pendingDelete);
                 setPendingDelete(null);
+                setSessionSelected(new Set());
                 refreshSessions();
                 return;
             }
@@ -250,12 +273,33 @@ export function Settings({ active, config, sessionId, initialMode = "menu", onCh
             }
             return;
         }
+        if (sessionFiltering) {
+            if (key.escape) {
+                setSessionFiltering(false);
+                setSessionFilter("");
+                return;
+            }
+            if (key.return) {
+                setSessionFiltering(false);
+                return;
+            }
+            if (key.backspace) {
+                setSessionFilter((value) => value.slice(0, -1));
+                return;
+            }
+            if (key.ctrl || key.meta || key.tab || key.delete)
+                return;
+            const clean = input.replace(/[\u0000-\u001f\u007f]/g, "").trim();
+            if (clean)
+                setSessionFilter((value) => value + clean);
+            return;
+        }
         if (key.upArrow) {
             setSessionIndex((value) => Math.max(0, value - 1));
             return;
         }
         if (key.downArrow) {
-            setSessionIndex((value) => Math.min(Math.max(0, sessions.length - 1), value + 1));
+            setSessionIndex((value) => Math.min(Math.max(0, visibleSessions.length - 1), value + 1));
             return;
         }
         if (key.return) {
@@ -263,7 +307,42 @@ export function Settings({ active, config, sessionId, initialMode = "menu", onCh
             return;
         }
         if (key.escape) {
+            if (sessionFilter) {
+                setSessionFilter("");
+                return;
+            }
             setMode("menu");
+            return;
+        }
+        if (input === " ") {
+            const session = visibleSessions[sessionIndex];
+            if (session) {
+                setSessionSelected((current) => {
+                    const next = new Set(current);
+                    if (next.has(session.id))
+                        next.delete(session.id);
+                    else
+                        next.add(session.id);
+                    return next;
+                });
+            }
+            return;
+        }
+        if (input.toLowerCase() === "a") {
+            const visibleIds = visibleSessions.map((session) => session.id);
+            const allSelected = visibleIds.length > 0 && visibleIds.every((id) => sessionSelected.has(id));
+            setSessionSelected((current) => {
+                const next = new Set(current);
+                if (allSelected) {
+                    for (const id of visibleIds)
+                        next.delete(id);
+                }
+                else {
+                    for (const id of visibleIds)
+                        next.add(id);
+                }
+                return next;
+            });
             return;
         }
         if (input.toLowerCase() === "n") {
@@ -271,19 +350,28 @@ export function Settings({ active, config, sessionId, initialMode = "menu", onCh
             return;
         }
         if (input.toLowerCase() === "d") {
-            const session = sessions[sessionIndex];
-            if (session)
-                setPendingDelete(session.id);
+            const current = visibleSessions[sessionIndex];
+            const ids = sessionSelected.size > 0
+                ? [...sessionSelected]
+                : current
+                    ? [current.id]
+                    : [];
+            if (ids.length > 0)
+                setPendingDelete(ids);
             return;
         }
         if (input.toLowerCase() === "r") {
             refreshSessions();
             return;
         }
+        if (input === "/") {
+            setSessionFiltering(true);
+            return;
+        }
     });
     const rule = "─".repeat(Math.max(24, Math.min(columns - 6, 64)));
     const modelStart = windowStart(visibleModels.length, modelIndex);
-    const sessionStart = windowStart(sessions.length, sessionIndex);
+    const sessionStart = windowStart(visibleSessions.length, sessionIndex);
     const providerStart = windowStart(PROVIDERS.length, providerIndex);
     const connectedProviders = PROVIDERS.filter((provider) => providerState(config, provider.id) !== "off").length;
     const currentSession = sessions.find((session) => session.id === sessionId);
@@ -307,10 +395,18 @@ export function Settings({ active, config, sessionId, initialMode = "menu", onCh
                             const selected = absolute === providerIndex;
                             const state = providerState(config, provider.id);
                             return (_jsxs(Box, { flexDirection: "column", children: [_jsxs(Text, { dimColor: !selected, wrap: "truncate-end", children: [_jsxs(Text, { bold: selected, children: [selected ? `${symbols.pointer} ` : "  ", provider.name.padEnd(18)] }), state === "active" ? (_jsxs(Text, { bold: true, children: [" ", symbols.ok, " active"] })) : state === "connected" ? (_jsxs(Text, { dimColor: true, children: [" ", symbols.ok, " connected"] })) : (_jsx(Text, { dimColor: true, children: " not connected" }))] }), columns >= 80 ? (_jsxs(Text, { dimColor: true, children: ["    ", provider.description] })) : null] }, provider.id));
-                        }) }), _jsx(Box, { marginTop: 1, children: _jsxs(Text, { dimColor: true, children: [symbols.up, symbols.down, " move \u00B7 enter connect \u00B7 esc back"] }) })] })) : null, mode === "sessions" ? (_jsxs(Box, { flexDirection: "column", marginTop: 1, children: [_jsx(Text, { bold: true, children: "Sessions" }), _jsxs(Text, { dimColor: true, children: [sessions.length, " saved", currentSession ? ` · current: ${singleLine(currentSession.title, 40)}` : ""] }), _jsxs(Box, { flexDirection: "column", marginTop: 1, children: [sessions.length === 0 ? (_jsx(Text, { dimColor: true, children: "No saved sessions yet. Send a message to create one." })) : null, sessions.slice(sessionStart, sessionStart + MAX_VISIBLE_LIST).map((session, index) => {
+                        }) }), _jsx(Box, { marginTop: 1, children: _jsxs(Text, { dimColor: true, children: [symbols.up, symbols.down, " move \u00B7 enter connect \u00B7 esc back"] }) })] })) : null, mode === "sessions" ? (_jsxs(Box, { flexDirection: "column", marginTop: 1, children: [_jsx(Text, { bold: true, children: "Sessions" }), _jsxs(Text, { dimColor: true, children: [sessionFilter
+                                ? `${visibleSessions.length} of ${sessions.length} · filter: ${sessionFilter}${sessionFiltering ? "▌" : ""}`
+                                : `${sessions.length} saved`, currentSession ? ` · current: ${singleLine(currentSession.title, 28)}` : ""] }), sessionFiltering ? (_jsx(Text, { dimColor: true, children: "type to search \u00B7 enter apply \u00B7 esc clear" })) : null, _jsxs(Box, { flexDirection: "column", marginTop: 1, children: [visibleSessions.length === 0 ? (_jsx(Text, { dimColor: true, children: sessions.length === 0
+                                    ? "No saved sessions yet. Send a message to create one."
+                                    : "No sessions match the filter." })) : null, visibleSessions
+                                .slice(sessionStart, sessionStart + MAX_VISIBLE_LIST)
+                                .map((session, index) => {
                                 const absolute = sessionStart + index;
                                 const selected = absolute === sessionIndex;
                                 const isCurrent = session.id === sessionId;
-                                return (_jsxs(Box, { flexDirection: "column", children: [_jsxs(Text, { dimColor: !selected, children: [_jsxs(Text, { bold: selected, children: [selected ? `${symbols.pointer} ` : "  ", singleLine(session.title, Math.max(20, columns - 34))] }), isCurrent ? _jsx(Text, { dimColor: true, children: " current" }) : null] }), _jsxs(Text, { dimColor: true, children: ["    ", ago(session.updatedAt), " \u00B7 ", session.messageCount, " msg \u00B7", " ", singleLine(session.model || "(model)", 24)] })] }, session.id));
-                            })] }), pendingDelete ? (_jsx(Box, { marginTop: 1, children: _jsxs(Text, { bold: true, children: [symbols.warning, " Delete \u201C", singleLine(pendingDelete, 40), "\u201D? press d again \u00B7 esc cancel"] }) })) : null, _jsx(Box, { marginTop: 1, children: _jsxs(Text, { dimColor: true, children: [symbols.up, symbols.down, " move \u00B7 enter open \u00B7 n new \u00B7 d delete \u00B7 esc back"] }) })] })) : null, _jsx(Box, { flexGrow: 1 }), _jsx(Text, { dimColor: true, children: "ctrl+w or esc close \u00B7 ctrl+c close" })] }));
+                                const marked = sessionSelected.has(session.id);
+                                const tokens = (session.usage?.inputTokens ?? 0) + (session.usage?.outputTokens ?? 0);
+                                return (_jsxs(Box, { flexDirection: "column", children: [_jsxs(Text, { dimColor: !selected, children: [_jsx(Text, { dimColor: true, children: marked ? "[x] " : "[ ] " }), _jsxs(Text, { bold: selected, children: [selected ? `${symbols.pointer} ` : "  ", singleLine(session.title, Math.max(20, columns - 40))] }), isCurrent ? _jsx(Text, { dimColor: true, children: " current" }) : null] }), _jsxs(Text, { dimColor: true, children: ["      ", ago(session.updatedAt), " \u00B7 ", session.messageCount, " msg \u00B7", " ", singleLine(session.model || "(model)", 20), tokens > 0 ? ` · ${formatTokens(tokens)} tok` : ""] })] }, session.id));
+                            })] }), pendingDelete ? (_jsx(Box, { marginTop: 1, children: _jsxs(Text, { bold: true, children: [symbols.warning, " Delete ", pendingDelete.length, " ", pendingDelete.length === 1 ? "session" : "sessions", "? press d again \u00B7 esc cancel"] }) })) : null, sessionSelected.size > 0 ? (_jsx(Box, { marginTop: 1, children: _jsxs(Text, { dimColor: true, children: [sessionSelected.size, " selected \u00B7 d delete selected"] }) })) : null, _jsx(Box, { marginTop: 1, children: _jsxs(Text, { dimColor: true, children: [symbols.up, symbols.down, " move \u00B7 space select \u00B7 a all \u00B7 / search \u00B7 enter open \u00B7 n new \u00B7 d delete \u00B7 esc back"] }) })] })) : null, _jsx(Box, { flexGrow: 1 }), _jsx(Text, { dimColor: true, children: "ctrl+w or esc close \u00B7 ctrl+c close" })] }));
 }

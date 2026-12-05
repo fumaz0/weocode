@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { getConfigDir } from "./config.js";
-import type { ChatMessage } from "./providers/types.js";
+import type { ChatMessage, Usage } from "./providers/types.js";
 import type { ChatItem } from "./tui/types.js";
 
 export type StoredItem = Exclude<ChatItem, { kind: "home" }>;
@@ -15,6 +15,7 @@ export interface SessionSummary {
   model: string;
   cwd: string;
   messageCount: number;
+  usage?: Usage;
 }
 
 export interface StoredSession extends SessionSummary {
@@ -88,6 +89,10 @@ function readSummary(file: string): SessionSummary | null {
     const data = JSON.parse(raw) as unknown;
     if (!isSummary(data)) return null;
     const record = data as unknown as Record<string, unknown>;
+    const usageRecord =
+      typeof record.usage === "object" && record.usage !== null
+        ? (record.usage as Record<string, unknown>)
+        : undefined;
     return {
       id: data.id,
       title: data.title,
@@ -97,6 +102,17 @@ function readSummary(file: string): SessionSummary | null {
       model: typeof record.model === "string" ? record.model : "",
       cwd: typeof record.cwd === "string" ? record.cwd : "",
       messageCount: typeof record.messageCount === "number" ? record.messageCount : 0,
+      usage:
+        usageRecord &&
+        (typeof usageRecord.inputTokens === "number" ||
+          typeof usageRecord.outputTokens === "number")
+          ? {
+              inputTokens:
+                typeof usageRecord.inputTokens === "number" ? usageRecord.inputTokens : undefined,
+              outputTokens:
+                typeof usageRecord.outputTokens === "number" ? usageRecord.outputTokens : undefined,
+            }
+          : undefined,
     };
   } catch {
     return null;

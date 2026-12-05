@@ -1,12 +1,13 @@
 import type { ActiveConfig } from "./config.js";
 import { buildSystemPrompt } from "./prompt.js";
+import { loadInstructions, type InstructionFile } from "./instructions.js";
 import { streamChat } from "./providers/index.js";
 import type { ChatMessage, ToolCall, Usage } from "./providers/types.js";
 import { ProviderError } from "./providers/types.js";
 import { executeTool, getTool, toolDefinitions } from "./tools/index.js";
 import type { PermissionRequest } from "./tools/types.js";
 import type { ToolResult } from "./tools/types.js";
-import { truncateMiddle } from "./util.js";
+import { estimateTokens, truncateMiddle } from "./util.js";
 
 export type PermissionDecision = "once" | "always" | "deny";
 export type PermissionHandler = (request: PermissionRequest) => Promise<PermissionDecision>;
@@ -64,6 +65,7 @@ export class Agent {
   private onPermission?: PermissionHandler;
   private approvals = new Set<string>();
   private system: string;
+  private instructions: InstructionFile[] = [];
   messages: ChatMessage[];
 
   constructor(options: AgentOptions) {
@@ -72,10 +74,24 @@ export class Agent {
     this.maxSteps = options.maxSteps ?? 80;
     this.onPermission = options.onPermission;
     this.system = buildSystemPrompt({ cwd: options.cwd, model: options.active.model });
+    this.refreshSystem();
     this.messages = [{ role: "system", content: this.system }];
   }
 
+  private refreshSystem(): void {
+    this.instructions = loadInstructions(this.cwd);
+    this.system = buildSystemPrompt({
+      cwd: this.cwd,
+      model: this.active.model,
+      instructions: this.instructions,
+    });
+    if (this.messages?.[0]?.role === "system") {
+      this.messages[0] = { role: "system", content: this.system };
+    }
+  }
+
   reset(): void {
+    this.refreshSystem();
     this.messages = [{ role: "system", content: this.system }];
     this.approvals.clear();
   }
@@ -91,10 +107,7 @@ export class Agent {
 
   setActive(active: ActiveConfig): void {
     this.active = active;
-    this.system = buildSystemPrompt({ cwd: this.cwd, model: active.model });
-    if (this.messages[0]?.role === "system") {
-      this.messages[0] = { role: "system", content: this.system };
-    }
+    this.refreshSystem();
   }
 
   get activeConfig(): ActiveConfig {
@@ -106,6 +119,7 @@ export class Agent {
     signal: AbortSignal,
     onEvent: (event: AgentEvent) => void,
   ): Promise<RunOutcome> {
+    this.refreshSystem();
     this.messages.push({ role: "user", content: userText });
     let steps = 0;
     let trimmed = false;
@@ -123,6 +137,9 @@ export class Agent {
         steps++;
         onEvent({ type: "assistant_start" });
 
+        const estimatedInput = estimateTokens(
+          this.system + this.messages.map((message) => JSON.stringify(message)).join("\n"),
+        );
         const result = await streamChat(
           this.active,
           {
@@ -146,13 +163,22 @@ export class Agent {
           reasoning: result.reasoning,
           toolCalls: result.toolCalls,
         };
+        const estimatedOutput = estimateTokens(
+          result.text +
+            (result.reasoning ?? "") +
+            result.toolCalls.map((call) => call.rawArguments ?? "").join(""),
+        );
+        const usage = {
+          inputTokens: result.usage?.inputTokens ?? estimatedInput,
+          outputTokens: result.usage?.outputTokens ?? estimatedOutput,
+        };
         this.messages.push(assistantMessage);
         onEvent({
           type: "assistant_done",
           text: result.text,
           reasoning: result.reasoning,
           toolCalls: result.toolCalls,
-          usage: result.usage,
+          usage,
         });
 
         if (result.stopReason === "length" || result.stopReason === "max_tokens") {

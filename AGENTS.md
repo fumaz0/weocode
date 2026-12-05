@@ -9,6 +9,13 @@ Repository: https://github.com/fumaz0/weocode
 - Run `npm test` before committing code changes.
 - Keep `dist/` up to date: the one-command installer ships the prebuilt files, so run `npm run build` and commit `dist/` with source changes.
 
+## Features
+
+- Doctor: `weocode doctor` / `/doctor` checks config, Node, Git, shell, endpoint, models, proxy, sessions, and instructions.
+- Instructions: `AGENTS.md`, `WEOCODE.md`, `CLAUDE.md` from `~/.weocode` and the project tree (root to cwd, stopping at `.git`).
+- Tokens: input/output usage is accumulated per session in the footer and saved in session JSON.
+- Sessions: search, multi-select, and delete from `ctrl+w` → Sessions.
+
 ## Releases
 
 - Bump the version in `package.json` (and `package-lock.json`). `src/version.ts` reads it at runtime.

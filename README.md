@@ -18,7 +18,10 @@ A minimal, monochrome coding agent for the terminal. Bring your own model.
 - **Live model lists** — weocode asks the provider for its current models and falls back to built-in suggestions if the endpoint has none.
 - **Settings menu** — press `ctrl+w` to switch models, connect any provider, or manage sessions without typing commands.
 - **Providers** — the settings menu lists every provider with its status and lets you connect or reconfigure one in place.
-- **Sessions** — every conversation is saved to `~/.weocode/sessions`; reopen weocode to continue the latest one, or switch between them from the settings menu.
+- **Sessions** — every conversation is saved to `~/.weocode/sessions`; search, multi-select, and delete old sessions from the settings menu.
+- **Project instructions** — reads `AGENTS.md`, `WEOCODE.md`, and `CLAUDE.md` from the global config directory and the project tree.
+- **Token counter** — shows input and output tokens for the current session in the footer.
+- **Doctor** — `/doctor` or `weocode doctor` checks config, Node, Git, shell, endpoint, models, proxy, sessions, and instructions.
 - **Self-update** — weocode checks GitHub for a newer version and installs it with `/update` or `weocode update`.
 - **Full-screen interface** — a centered launch screen, a scrollable transcript, and a fixed input bar, all in the terminal's alternate screen.
 - **Streaming responses** with a clean black-and-white TUI.
@@ -84,6 +87,7 @@ Then describe a task:
 | `weocode run "task"` | Run a single task and print the result. |
 | `weocode setup` | Re-run provider and model setup. |
 | `weocode models` | List models from the active endpoint. |
+| `weocode doctor` | Check config, tools, network, and instructions. |
 | `weocode update [--check]` | Check for and install a newer version. |
 | `weocode config` | Show the active configuration (key masked). |
 | `weocode --help` | Show help. |
@@ -97,6 +101,7 @@ Inside the chat:
 | `/new` | Start a new session. |
 | `/sessions` | Open the saved sessions list. |
 | `/settings` | Open the settings menu. |
+| `/doctor` | Run diagnostics and show what needs fixing. |
 | `/update` | Check for and install a newer weocode. |
 | `/clear` | Clear the conversation and start fresh. |
 | `/model` | List models from the provider endpoint. |
@@ -112,10 +117,10 @@ Press `ctrl+w` anywhere in the chat to open the settings menu:
 
 - **Model** — loads the live model list from the active endpoint. Type to filter, use the arrow keys, and press enter to switch.
 - **Providers** — shows every provider with its connection status. Press enter on one to connect or reconfigure it; its key and model are saved and it becomes active.
-- **Sessions** — open a saved conversation, delete one, or start a new one.
+- **Sessions** — search, multi-select with `space`, open, or delete saved conversations. `d` deletes the selection (or the highlighted session) after a second `d`. Session rows show age, message count, model, and token usage.
 - **New session** — start a fresh conversation without leaving the menu.
 
-Sessions are stored as individual JSON files under `~/.weocode/sessions`. Each one keeps the full agent history, the transcript, the model, and the working directory. On startup weocode resumes the most recent session for the current directory; `/new` or the menu's **New session** starts a fresh one. Use `/sessions` to jump straight to the list.
+Sessions are stored as individual JSON files under `~/.weocode/sessions`. Each one keeps the full agent history, the transcript, the model, the working directory, and token usage. On startup weocode resumes the most recent session for the current directory; `/new` or the menu's **New session** starts a fresh one. Use `/sessions` to jump straight to the list. The footer shows input/output tokens for the current session.
 
 ## Updates
 
@@ -168,6 +173,17 @@ Choose **Custom endpoint** during setup and enter the full OpenAI-compatible bas
 
 weocode appends `/chat/completions` to the base URL. For Anthropic, it appends `/v1/messages` unless the URL already ends with `/v1` or `/messages`.
 
+## Project instructions
+
+weocode reads instruction files from the global config directory and from every directory between the repository root and the working directory:
+
+- `~/.weocode/AGENTS.md`
+- `AGENTS.md`
+- `WEOCODE.md`
+- `CLAUDE.md`
+
+Closer files win when instructions conflict. The content is added to the system prompt on every turn, so editing `AGENTS.md` during a session takes effect on the next message. `/doctor` shows which instruction files are loaded.
+
 ## Tools
 
 | Tool | What it does | Permission |
@@ -218,6 +234,10 @@ Environment overrides:
 | `WEOCODE_HOME` | Use a different config directory. |
 | `WEOCODE_SHELL` | Shell used by the `bash` tool. |
 | `WEOCODE_CONNECT_TIMEOUT` | Connection timeout in milliseconds (default `30000`). |
+| `WEOCODE_REPO` | GitHub repository used by updates. |
+| `WEOCODE_REF` | Branch or tag used by updates. |
+| `WEOCODE_UPDATE_URL` | Override the update version manifest (tests/forks). |
+| `WEOCODE_DISABLE_UPDATE_CHECK` | Set to `1` to skip the automatic update check on launch. |
 
 Network requests honour the standard `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` environment variables, including during model discovery. When Node supports it, weocode also trusts the operating system's certificate store, so HTTPS inspection by a proxy or antivirus does not break provider requests. On older Node versions, set `NODE_EXTRA_CA_CERTS` to the proxy's root certificate instead.
 
@@ -253,7 +273,7 @@ If stdin is not a TTY (CI, pipes), unsafe commands are denied unless you pass `-
 - The agent can run shell commands and modify files. File writes and read-only shell commands run without prompts; destructive commands still ask. Review the transcript and only run weocode in workspaces you trust.
 - `--yes` disables permission prompts. Do not use it on untrusted prompts or repositories.
 - Tool output is sanitized before rendering, but third-party model output should still be treated as untrusted.
-- No analytics, telemetry, or background requests are made. Network access happens only when talking to your provider, running a shell command, or using `fetch`.
+- No analytics or telemetry are collected. On launch weocode makes one request to GitHub to check for updates; set `WEOCODE_DISABLE_UPDATE_CHECK=1` to skip it. Other network access happens only when talking to your provider, running a shell command, or using `fetch`.
 
 ## Development
 

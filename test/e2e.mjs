@@ -6,6 +6,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import assert from "node:assert/strict";
 import { isSafeBashCommand } from "../dist/tools/safety.js";
+import { loadInstructions } from "../dist/instructions.js";
 
 const root = await fsp.mkdtemp(path.join(os.tmpdir(), "weocode-e2e-"));
 const cli = path.resolve("dist/cli.js");
@@ -352,6 +353,39 @@ await check("update command checks for a newer version", async () => {
   assert.match(result.stdout, /Update available/);
   assert.match(result.stdout, /99\.0\.0/);
   assert.match(result.stdout, /weocode update/);
+});
+
+await check("project instructions reach the system prompt", async () => {
+  const project = path.join(root, "context");
+  const home = path.join(root, "home-context");
+  fs.mkdirSync(project, { recursive: true });
+  fs.writeFileSync(path.join(project, "AGENTS.md"), "Always use tabs.\n", "utf8");
+  writeConfig(home, "custom", "mock-model");
+
+  const instructions = loadInstructions(project);
+  assert.ok(instructions.some((file) => file.path.endsWith("AGENTS.md")));
+
+  const result = await runCli(["run", "context check", "-y"], { home, cwd: project });
+  assert.equal(result.code, 0, result.stderr);
+  const state = await (await fetch(`http://127.0.0.1:${port}/_state`)).json();
+  const request = [...state]
+    .reverse()
+    .find((entry) => entry.url === "/v1/chat/completions");
+  assert.ok(request);
+  const system = request.body.messages.find((message) => message.role === "system")?.content ?? "";
+  assert.match(system, /Always use tabs/);
+});
+
+await check("doctor reports a healthy setup", async () => {
+  const project = path.join(root, "doctor");
+  const home = path.join(root, "home-doctor");
+  fs.mkdirSync(project, { recursive: true });
+  writeConfig(home, "custom", "mock-model");
+  const result = await runCli(["doctor"], { home, cwd: project });
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /weocode doctor/);
+  assert.match(result.stdout, /Models/);
+  assert.match(result.stdout, /All checks passed/);
 });
 
 await check("config command", async () => {

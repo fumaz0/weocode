@@ -3,7 +3,7 @@ import { Box, Text, useInput, useWindowSize } from "ink";
 import { PROVIDERS, type ActiveConfig, type Config } from "../config.js";
 import { fetchModels, type ModelInfo } from "../models.js";
 import { listSessions, type SessionSummary } from "../sessions.js";
-import { singleLine } from "../util.js";
+import { singleLine, formatTokens } from "../util.js";
 import { MAX_VISIBLE_LIST, spinnerFrames, symbols } from "./theme.js";
 
 export type SettingsMode = "menu" | "models" | "sessions" | "providers";
@@ -17,7 +17,7 @@ export interface SettingsProps {
   onConnectProvider: (providerId: string) => void;
   onLoadSession: (id: string) => void;
   onNewSession: () => void;
-  onDeleteSession: (id: string) => void;
+  onDeleteSessions: (ids: string[]) => void;
   onClose: () => void;
 }
 
@@ -67,7 +67,7 @@ export function Settings({
   onConnectProvider,
   onLoadSession,
   onNewSession,
-  onDeleteSession,
+  onDeleteSessions,
   onClose,
 }: SettingsProps) {
   const { columns, rows } = useWindowSize();
@@ -84,7 +84,10 @@ export function Settings({
 
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [sessionIndex, setSessionIndex] = useState(0);
-  const [pendingDelete, setPendingDelete] = useState<string | null>(null);
+  const [sessionFilter, setSessionFilter] = useState("");
+  const [sessionFiltering, setSessionFiltering] = useState(false);
+  const [sessionSelected, setSessionSelected] = useState<Set<string>>(new Set());
+  const [pendingDelete, setPendingDelete] = useState<string[] | null>(null);
 
   const [providerIndex, setProviderIndex] = useState(0);
 
@@ -101,6 +104,17 @@ export function Settings({
     if (!needle) return modelOptions;
     return modelOptions.filter((id) => id.toLowerCase().includes(needle));
   }, [modelOptions, modelFilter]);
+
+  const visibleSessions = useMemo(() => {
+    const needle = sessionFilter.trim().toLowerCase();
+    if (!needle) return sessions;
+    return sessions.filter(
+      (session) =>
+        session.title.toLowerCase().includes(needle) ||
+        session.model.toLowerCase().includes(needle) ||
+        session.cwd.toLowerCase().includes(needle),
+    );
+  }, [sessions, sessionFilter]);
 
   useEffect(() => {
     if (mode !== "models") return;
@@ -141,9 +155,18 @@ export function Settings({
     setModelIndex(0);
   }, [modelFilter]);
 
+  useEffect(() => {
+    setSessionIndex(0);
+  }, [sessionFilter]);
+
   function refreshSessions(): void {
     const list = listSessions();
     setSessions(list);
+    const ids = new Set(list.map((session) => session.id));
+    setSessionSelected((current) => {
+      const next = new Set([...current].filter((id) => ids.has(id)));
+      return next.size === current.size ? current : next;
+    });
     setSessionIndex((index) => Math.min(index, Math.max(0, list.length - 1)));
   }
 
@@ -166,6 +189,9 @@ export function Settings({
     }
     if (item === "Sessions") {
       setPendingDelete(null);
+      setSessionFilter("");
+      setSessionFiltering(false);
+      setSessionSelected(new Set());
       setMode("sessions");
       return;
     }
@@ -185,7 +211,7 @@ export function Settings({
   }
 
   function selectSession(): void {
-    const session = sessions[sessionIndex];
+    const session = visibleSessions[sessionIndex];
     if (!session) return;
     onLoadSession(session.id);
   }
@@ -271,8 +297,9 @@ export function Settings({
     // sessions
     if (pendingDelete) {
       if (input.toLowerCase() === "d" || key.return) {
-        onDeleteSession(pendingDelete);
+        onDeleteSessions(pendingDelete);
         setPendingDelete(null);
+        setSessionSelected(new Set());
         refreshSessions();
         return;
       }
@@ -282,12 +309,31 @@ export function Settings({
       }
       return;
     }
+    if (sessionFiltering) {
+      if (key.escape) {
+        setSessionFiltering(false);
+        setSessionFilter("");
+        return;
+      }
+      if (key.return) {
+        setSessionFiltering(false);
+        return;
+      }
+      if (key.backspace) {
+        setSessionFilter((value) => value.slice(0, -1));
+        return;
+      }
+      if (key.ctrl || key.meta || key.tab || key.delete) return;
+      const clean = input.replace(/[\u0000-\u001f\u007f]/g, "").trim();
+      if (clean) setSessionFilter((value) => value + clean);
+      return;
+    }
     if (key.upArrow) {
       setSessionIndex((value) => Math.max(0, value - 1));
       return;
     }
     if (key.downArrow) {
-      setSessionIndex((value) => Math.min(Math.max(0, sessions.length - 1), value + 1));
+      setSessionIndex((value) => Math.min(Math.max(0, visibleSessions.length - 1), value + 1));
       return;
     }
     if (key.return) {
@@ -295,7 +341,38 @@ export function Settings({
       return;
     }
     if (key.escape) {
+      if (sessionFilter) {
+        setSessionFilter("");
+        return;
+      }
       setMode("menu");
+      return;
+    }
+    if (input === " ") {
+      const session = visibleSessions[sessionIndex];
+      if (session) {
+        setSessionSelected((current) => {
+          const next = new Set(current);
+          if (next.has(session.id)) next.delete(session.id);
+          else next.add(session.id);
+          return next;
+        });
+      }
+      return;
+    }
+    if (input.toLowerCase() === "a") {
+      const visibleIds = visibleSessions.map((session) => session.id);
+      const allSelected =
+        visibleIds.length > 0 && visibleIds.every((id) => sessionSelected.has(id));
+      setSessionSelected((current) => {
+        const next = new Set(current);
+        if (allSelected) {
+          for (const id of visibleIds) next.delete(id);
+        } else {
+          for (const id of visibleIds) next.add(id);
+        }
+        return next;
+      });
       return;
     }
     if (input.toLowerCase() === "n") {
@@ -303,19 +380,29 @@ export function Settings({
       return;
     }
     if (input.toLowerCase() === "d") {
-      const session = sessions[sessionIndex];
-      if (session) setPendingDelete(session.id);
+      const current = visibleSessions[sessionIndex];
+      const ids =
+        sessionSelected.size > 0
+          ? [...sessionSelected]
+          : current
+            ? [current.id]
+            : [];
+      if (ids.length > 0) setPendingDelete(ids);
       return;
     }
     if (input.toLowerCase() === "r") {
       refreshSessions();
       return;
     }
+    if (input === "/") {
+      setSessionFiltering(true);
+      return;
+    }
   });
 
   const rule = "─".repeat(Math.max(24, Math.min(columns - 6, 64)));
   const modelStart = windowStart(visibleModels.length, modelIndex);
-  const sessionStart = windowStart(sessions.length, sessionIndex);
+  const sessionStart = windowStart(visibleSessions.length, sessionIndex);
   const providerStart = windowStart(PROVIDERS.length, providerIndex);
   const connectedProviders = PROVIDERS.filter(
     (provider) => providerState(config, provider.id) !== "off",
@@ -481,47 +568,70 @@ export function Settings({
         <Box flexDirection="column" marginTop={1}>
           <Text bold>Sessions</Text>
           <Text dimColor>
-            {sessions.length} saved
-            {currentSession ? ` · current: ${singleLine(currentSession.title, 40)}` : ""}
+            {sessionFilter
+              ? `${visibleSessions.length} of ${sessions.length} · filter: ${sessionFilter}${sessionFiltering ? "▌" : ""}`
+              : `${sessions.length} saved`}
+            {currentSession ? ` · current: ${singleLine(currentSession.title, 28)}` : ""}
           </Text>
+          {sessionFiltering ? (
+            <Text dimColor>type to search · enter apply · esc clear</Text>
+          ) : null}
           <Box flexDirection="column" marginTop={1}>
-            {sessions.length === 0 ? (
-              <Text dimColor>No saved sessions yet. Send a message to create one.</Text>
+            {visibleSessions.length === 0 ? (
+              <Text dimColor>
+                {sessions.length === 0
+                  ? "No saved sessions yet. Send a message to create one."
+                  : "No sessions match the filter."}
+              </Text>
             ) : null}
-            {sessions.slice(sessionStart, sessionStart + MAX_VISIBLE_LIST).map((session, index) => {
-              const absolute = sessionStart + index;
-              const selected = absolute === sessionIndex;
-              const isCurrent = session.id === sessionId;
-              return (
-                <Box key={session.id} flexDirection="column">
-                  <Text dimColor={!selected}>
-                    <Text bold={selected}>
-                      {selected ? `${symbols.pointer} ` : "  "}
-                      {singleLine(session.title, Math.max(20, columns - 34))}
+            {visibleSessions
+              .slice(sessionStart, sessionStart + MAX_VISIBLE_LIST)
+              .map((session, index) => {
+                const absolute = sessionStart + index;
+                const selected = absolute === sessionIndex;
+                const isCurrent = session.id === sessionId;
+                const marked = sessionSelected.has(session.id);
+                const tokens =
+                  (session.usage?.inputTokens ?? 0) + (session.usage?.outputTokens ?? 0);
+                return (
+                  <Box key={session.id} flexDirection="column">
+                    <Text dimColor={!selected}>
+                      <Text dimColor>{marked ? "[x] " : "[ ] "}</Text>
+                      <Text bold={selected}>
+                        {selected ? `${symbols.pointer} ` : "  "}
+                        {singleLine(session.title, Math.max(20, columns - 40))}
+                      </Text>
+                      {isCurrent ? <Text dimColor> current</Text> : null}
                     </Text>
-                    {isCurrent ? <Text dimColor> current</Text> : null}
-                  </Text>
-                  <Text dimColor>
-                    {"    "}
-                    {ago(session.updatedAt)} · {session.messageCount} msg ·{" "}
-                    {singleLine(session.model || "(model)", 24)}
-                  </Text>
-                </Box>
-              );
-            })}
+                    <Text dimColor>
+                      {"      "}
+                      {ago(session.updatedAt)} · {session.messageCount} msg ·{" "}
+                      {singleLine(session.model || "(model)", 20)}
+                      {tokens > 0 ? ` · ${formatTokens(tokens)} tok` : ""}
+                    </Text>
+                  </Box>
+                );
+              })}
           </Box>
           {pendingDelete ? (
             <Box marginTop={1}>
               <Text bold>
-                {symbols.warning} Delete “{singleLine(pendingDelete, 40)}”? press d again · esc
+                {symbols.warning} Delete {pendingDelete.length}{" "}
+                {pendingDelete.length === 1 ? "session" : "sessions"}? press d again · esc
                 cancel
               </Text>
+            </Box>
+          ) : null}
+          {sessionSelected.size > 0 ? (
+            <Box marginTop={1}>
+              <Text dimColor>{sessionSelected.size} selected · d delete selected</Text>
             </Box>
           ) : null}
           <Box marginTop={1}>
             <Text dimColor>
               {symbols.up}
-              {symbols.down} move · enter open · n new · d delete · esc back
+              {symbols.down} move · space select · a all · / search · enter open · n new · d
+              delete · esc back
             </Text>
           </Box>
         </Box>
