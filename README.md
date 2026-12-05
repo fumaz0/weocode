@@ -18,7 +18,8 @@ A minimal, monochrome coding agent for the terminal. Bring your own model.
 - **Live model lists** — weocode asks the provider for its current models and falls back to built-in suggestions if the endpoint has none.
 - **Settings menu** — press `ctrl+w` to switch models, connect any provider, or manage sessions without typing commands.
 - **Providers** — the settings menu lists every provider with its status and lets you connect or reconfigure one in place.
-- **Sessions** — every conversation is saved to `~/.weocode/sessions`; search, multi-select, and delete old sessions from the settings menu.
+- **Sessions** — every conversation is saved to `~/.weocode/sessions`; search, pin, multi-select, export/import, and delete old sessions from the settings menu.
+- **Pet** — a tiny terminal cat walks across the chat and changes expression with the agent state. Toggle with `/pet`.
 - **Project instructions** — reads `AGENTS.md`, `WEOCODE.md`, and `CLAUDE.md` from the global config directory and the project tree.
 - **Token counter** — shows input and output tokens for the current session in the footer.
 - **Context compaction** — when the context grows too large, older steps are replaced with a compact summary instead of being dropped blindly. Use `/compact` to do it manually.
@@ -93,6 +94,8 @@ Then describe a task:
 | `weocode setup` | Re-run provider and model setup. |
 | `weocode models` | List models from the active endpoint. |
 | `weocode doctor` | Check config, tools, network, and instructions. |
+| `weocode export [--session id] [--output file]` | Export a session to JSON. |
+| `weocode import <file>` | Import a session JSON file. |
 | `weocode update [--check]` | Check for and install a newer version. |
 | `weocode config` | Show the active configuration (key masked). |
 | `weocode --help` | Show help. |
@@ -107,7 +110,10 @@ Inside the chat:
 | `/sessions` | Open the saved sessions list. |
 | `/settings` | Open the settings menu. |
 | `/plan` | Toggle read-only plan mode. |
+| `/pet` | Toggle the little terminal cat. |
 | `/compact` | Summarize older messages to free context. |
+| `/export [file]` | Export the current session. |
+| `/import <file>` | Import a session file and open it. |
 | `/doctor` | Run diagnostics and show what needs fixing. |
 | `/update` | Check for and install a newer weocode. |
 | `/clear` | Clear the conversation and start fresh. |
@@ -124,10 +130,10 @@ Press `ctrl+w` anywhere in the chat to open the settings menu:
 
 - **Model** — loads the live model list from the active endpoint. Type to filter, use the arrow keys, and press enter to switch.
 - **Providers** — shows every provider with its connection status. Press enter on one to connect or reconfigure it; its key and model are saved and it becomes active.
-- **Sessions** — search, multi-select with `space`, open, or delete saved conversations. `d` deletes the selection (or the highlighted session) after a second `d`. Session rows show age, message count, model, and token usage.
+- **Sessions** — search, pin with `p`, multi-select with `space`, open, or delete saved conversations. `d` deletes the selection (or the highlighted session) after a second `d`. Session rows show age, message count, model, token usage, and a `★` for pinned sessions.
 - **New session** — start a fresh conversation without leaving the menu.
 
-Sessions are stored as individual JSON files under `~/.weocode/sessions`. Each one keeps the full agent history, the transcript, the model, the working directory, and token usage. On startup weocode resumes the most recent session for the current directory; `/new` or the menu's **New session** starts a fresh one. Use `/sessions` to jump straight to the list. The footer shows input/output tokens for the current session.
+Sessions are stored as individual JSON files under `~/.weocode/sessions`. Each one keeps the full agent history, the transcript, the model, the working directory, token usage, and the pin flag. On startup weocode resumes the most recent session for the current directory; pinned sessions sort first. `/new` or the menu's **New session** starts a fresh one. Use `/sessions` to jump straight to the list. The footer shows input/output tokens for the current session. Export with `/export [file]` or `weocode export`, and import with `/import <file>` or `weocode import <file>`.
 
 ## Plan mode, questions, and compaction
 

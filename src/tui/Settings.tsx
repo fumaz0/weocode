@@ -18,6 +18,7 @@ export interface SettingsProps {
   onLoadSession: (id: string) => void;
   onNewSession: () => void;
   onDeleteSessions: (ids: string[]) => void;
+  onTogglePinSessions: (ids: string[]) => void;
   onClose: () => void;
 }
 
@@ -68,6 +69,7 @@ export function Settings({
   onLoadSession,
   onNewSession,
   onDeleteSessions,
+  onTogglePinSessions,
   onClose,
 }: SettingsProps) {
   const { columns, rows } = useWindowSize();
@@ -390,6 +392,20 @@ export function Settings({
       if (ids.length > 0) setPendingDelete(ids);
       return;
     }
+    if (input.toLowerCase() === "p") {
+      const current = visibleSessions[sessionIndex];
+      const ids =
+        sessionSelected.size > 0
+          ? [...sessionSelected]
+          : current
+            ? [current.id]
+            : [];
+      if (ids.length > 0) {
+        onTogglePinSessions(ids);
+        refreshSessions();
+      }
+      return;
+    }
     if (input.toLowerCase() === "r") {
       refreshSessions();
       return;
@@ -601,6 +617,7 @@ export function Settings({
                         {selected ? `${symbols.pointer} ` : "  "}
                         {singleLine(session.title, Math.max(20, columns - 40))}
                       </Text>
+                      {session.pinned ? <Text bold> ★</Text> : null}
                       {isCurrent ? <Text dimColor> current</Text> : null}
                     </Text>
                     <Text dimColor>
@@ -630,8 +647,8 @@ export function Settings({
           <Box marginTop={1}>
             <Text dimColor>
               {symbols.up}
-              {symbols.down} move · space select · a all · / search · enter open · n new · d
-              delete · esc back
+              {symbols.down} move · space select · a all · / search · enter open · n new · p
+              pin · d delete · esc back
             </Text>
           </Box>
         </Box>

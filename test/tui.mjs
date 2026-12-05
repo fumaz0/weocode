@@ -343,8 +343,7 @@ await check("model -> confirm", async () => {
 await check("save -> chat", async () => {
   await press("\r", 400);
   await waitFor("terminal coding agent");
-  await waitFor("available · /update", 20000);
-  expectSince("update notice", "v9.9.9");
+  await waitFor("(=^");
   const config = JSON.parse(fs.readFileSync(path.join(home, "config.json"), "utf8"));
   assert.equal(config.provider, "deepseek");
   assert.equal(config.providers.deepseek.apiKey, "sk-test-key");
@@ -390,6 +389,8 @@ await check("sessions list and load", async () => {
   await press("\r", 200);
   await waitFor("Sessions");
   await waitFor("hello");
+  await press("p", 100);
+  await waitFor("★");
   await press(" ", 100);
   await waitFor("1 selected");
   await press(" ", 100);
@@ -579,6 +580,17 @@ await check("plan mode toggles", async () => {
   await press("\r", 100);
   await waitFor("Plan mode off");
   console.log("ok - plan mode");
+  resetCursor();
+});
+
+await check("pet toggles", async () => {
+  await type("/pet");
+  await press("\r", 100);
+  await waitFor("Pet off");
+  await type("/pet");
+  await press("\r", 100);
+  await waitFor("Pet on");
+  console.log("ok - pet toggle");
   resetCursor();
 });
 

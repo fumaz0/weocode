@@ -9,6 +9,13 @@ import { isSafeBashCommand } from "../dist/tools/safety.js";
 import { loadInstructions } from "../dist/instructions.js";
 import { compactMessages } from "../dist/context.js";
 import { parseWheelEvents } from "../dist/tui/mouse.js";
+import {
+  deleteSession,
+  exportSession,
+  importSession,
+  listSessions,
+  saveSession,
+} from "../dist/sessions.js";
 
 const root = await fsp.mkdtemp(path.join(os.tmpdir(), "weocode-e2e-"));
 const cli = path.resolve("dist/cli.js");
@@ -452,6 +459,44 @@ await check("context compaction summarizes old messages", async () => {
   assert.ok(compacted.removed > 0);
   assert.ok(compacted.afterTokens < compacted.beforeTokens);
   assert.match(compacted.messages[1].content, /Summary of earlier work/);
+});
+
+await check("session pin, export, and import", async () => {
+  const home = path.join(root, "home-session-tools");
+  const project = path.join(root, "session-tools");
+  fs.mkdirSync(project, { recursive: true });
+  const previousHome = process.env.WEOCODE_HOME;
+  process.env.WEOCODE_HOME = home;
+  try {
+    const id = `ses_test_${Date.now()}`;
+    const now = new Date().toISOString();
+    saveSession({
+      version: 1,
+      id,
+      title: "Export test",
+      createdAt: now,
+      updatedAt: now,
+      providerId: "custom",
+      model: "mock-model",
+      cwd: project,
+      messageCount: 0,
+      pinned: true,
+      messages: [],
+      items: [],
+    });
+    assert.ok(listSessions().some((session) => session.id === id && session.pinned));
+    const file = path.join(root, "session-export.json");
+    assert.ok(exportSession(id, file));
+    const imported = importSession(file);
+    assert.notEqual(imported.id, id);
+    assert.equal(imported.pinned, true);
+    assert.ok(listSessions().some((session) => session.id === imported.id));
+    deleteSession(imported.id);
+    deleteSession(id);
+  } finally {
+    if (previousHome === undefined) delete process.env.WEOCODE_HOME;
+    else process.env.WEOCODE_HOME = previousHome;
+  }
 });
 
 await check("mouse wheel parser", async () => {

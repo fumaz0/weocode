@@ -7,7 +7,7 @@ import { getTool } from "../tools/index.js";
 import { fetchModels } from "../models.js";
 import { checkForUpdate, runSelfUpdate } from "../update.js";
 import { formatDoctor, runDoctor } from "../doctor.js";
-import { formatDuration, formatTokens, sanitizeTerminalText, singleLine } from "../util.js";
+import { formatDuration, formatTokens, displayPath, resolvePath, sanitizeTerminalText, singleLine } from "../util.js";
 import { VERSION } from "../version.js";
 import { InputBox } from "./InputBox.js";
 import { Logo } from "./Logo.js";
@@ -15,9 +15,10 @@ import { Markdown } from "./Markdown.js";
 import { ItemView } from "./Message.js";
 import { Onboarding } from "./Onboarding.js";
 import { Settings } from "./Settings.js";
+import { Pet } from "./Pet.js";
 import { symbols, spinnerFrames } from "./theme.js";
 import { parseWheelEvents } from "./mouse.js";
-import { deleteSession, deriveTitle, listSessions, loadSession, newSessionId, saveSession, } from "../sessions.js";
+import { deleteSession, deriveTitle, exportSession, importSession, listSessions, loadSession, newSessionId, saveSession, toggleSessionPin, } from "../sessions.js";
 const EMPTY_LIVE = { text: "", reasoning: "", tool: null };
 function Spinner() {
     const [frame, setFrame] = useState(0);
@@ -78,7 +79,10 @@ const HELP_TEXT = `**Commands**
 - \`/sessions\` — open the saved sessions list
 - \`/settings\` — open the settings menu
 - \`/plan\` — toggle read-only plan mode
+- \`/pet\` — toggle the little terminal cat
 - \`/compact\` — summarize older messages to free context
+- \`/export [file]\` — export the current session
+- \`/import <file>\` — import a saved session
 - \`/doctor\` — check config, network, tools, and instructions
 - \`/update\` — check for and install a newer weocode
 - \`/model\` — list models from the provider endpoint
@@ -97,9 +101,9 @@ const HELP_TEXT = `**Commands**
 function KeyHints({ items }) {
     return (_jsx(Box, { flexWrap: "wrap", justifyContent: "center", children: items.map(([key, label], index) => (_jsxs(React.Fragment, { children: [index > 0 ? _jsx(Text, { dimColor: true, children: " \u00B7 " }) : null, _jsx(Text, { bold: true, children: key }), _jsxs(Text, { dimColor: true, children: [" ", label] })] }, key))) }));
 }
-function LandingScreen({ active, columns, rows, input, cursor, update, }) {
+function LandingScreen({ active, columns, rows, input, cursor, update, pet, }) {
     const width = Math.min(76, Math.max(32, columns - 8));
-    return (_jsxs(Box, { flexDirection: "column", height: rows, width: "100%", paddingX: 2, paddingY: 1, children: [_jsxs(Box, { flexGrow: 1, flexDirection: "column", alignItems: "center", justifyContent: "center", children: [_jsx(Logo, { width: columns }), _jsx(Box, { marginTop: 1, children: _jsx(Text, { dimColor: true, children: "terminal coding agent" }) }), update ? (_jsx(Box, { marginTop: 1, children: _jsxs(Text, { bold: true, children: [symbols.up, " v", update.latest, " available \u00B7 /update"] }) })) : null, _jsx(Box, { marginTop: 1, width: width, flexShrink: 0, children: _jsx(InputBox, { value: input, cursor: cursor, placeholder: "Ask weocode to build something\u2026" }) }), _jsx(Box, { marginTop: 1, children: _jsx(KeyHints, { items: [
+    return (_jsxs(Box, { flexDirection: "column", height: rows, width: "100%", paddingX: 2, paddingY: 1, children: [_jsxs(Box, { flexGrow: 1, flexDirection: "column", alignItems: "center", justifyContent: "center", children: [_jsx(Logo, { width: columns }), _jsx(Box, { marginTop: 1, children: _jsx(Text, { dimColor: true, children: "terminal coding agent" }) }), update ? (_jsx(Box, { marginTop: 1, children: _jsxs(Text, { bold: true, children: [symbols.up, " v", update.latest, " available \u00B7 /update"] }) })) : null, pet && rows >= 8 ? (_jsx(Box, { width: "100%", flexShrink: 0, children: _jsx(Pet, { mood: "idle", columns: columns }) })) : null, _jsx(Box, { marginTop: 1, width: width, flexShrink: 0, children: _jsx(InputBox, { value: input, cursor: cursor, placeholder: "Ask weocode to build something\u2026" }) }), _jsx(Box, { marginTop: 1, children: _jsx(KeyHints, { items: [
                                 ["enter", "send"],
                                 ["shift+enter", "newline"],
                                 ["ctrl+w", "settings"],
@@ -122,6 +126,7 @@ export function App({ initialConfig, cwd }) {
     const sessionIdRef = useRef(sessionId);
     const sessionCreatedRef = useRef(new Date().toISOString());
     const sessionTitleRef = useRef("New session");
+    const pinnedRef = useRef(false);
     const pendingHistoryRef = useRef(null);
     const restoredRef = useRef(false);
     const [usage, setUsage] = useState({ input: 0, output: 0 });
@@ -145,6 +150,8 @@ export function App({ initialConfig, cwd }) {
     const questionRef = useRef(null);
     const [planMode, setPlanModeState] = useState(false);
     const planModeRef = useRef(false);
+    const [petVisible, setPetVisible] = useState(true);
+    const [petError, setPetError] = useState(false);
     const [live, setLive] = useState(EMPTY_LIVE);
     const liveRef = useRef({ text: "", reasoning: "", tool: null });
     const flushTimerRef = useRef(null);
@@ -180,6 +187,7 @@ export function App({ initialConfig, cwd }) {
         setSessionId(stored.id);
         sessionCreatedRef.current = stored.createdAt;
         sessionTitleRef.current = stored.title;
+        pinnedRef.current = Boolean(stored.pinned);
         messagesRef.current = stored.items;
         setMessages(stored.items);
         itemIdRef.current = stored.items.reduce((max, item) => Math.max(max, item.id), 0) + 1;
@@ -344,6 +352,7 @@ export function App({ initialConfig, cwd }) {
                     inputTokens: usageRef.current.input,
                     outputTokens: usageRef.current.output,
                 },
+                pinned: pinnedRef.current,
                 messages: agent.messages,
                 items: messagesRef.current.slice(-400).map((item) => item.kind === "tool" && item.output && item.output.length > 8_000
                     ? { ...item, output: `${item.output.slice(0, 8_000)}\n… truncated` }
@@ -406,6 +415,7 @@ export function App({ initialConfig, cwd }) {
                 addItem({ kind: "notice", text: event.message });
                 break;
             case "error":
+                setPetError(true);
                 addItem({ kind: "error", message: event.message, hint: event.hint });
                 break;
             case "done":
@@ -416,6 +426,7 @@ export function App({ initialConfig, cwd }) {
         const agent = getAgent();
         setBusyState(true);
         setStopping(false);
+        setPetError(false);
         resetLive();
         const controller = new AbortController();
         const startedAt = Date.now();
@@ -483,6 +494,11 @@ export function App({ initialConfig, cwd }) {
                 ? "Plan mode on: read-only. Inspect the workspace, then /plan to implement."
                 : "Plan mode off: file writes and commands are available again.",
         });
+    }
+    function togglePet() {
+        const next = !petVisible;
+        setPetVisible(next);
+        addItem({ kind: "notice", text: next ? "Pet on." : "Pet off." });
     }
     function stopCurrent() {
         if (!busyRef.current)
@@ -559,6 +575,7 @@ export function App({ initialConfig, cwd }) {
         setSessionId(sessionIdRef.current);
         sessionCreatedRef.current = new Date().toISOString();
         sessionTitleRef.current = "New session";
+        pinnedRef.current = false;
         messagesRef.current = [];
         setMessages([]);
         resetUsage();
@@ -583,6 +600,7 @@ export function App({ initialConfig, cwd }) {
         setSessionId(stored.id);
         sessionCreatedRef.current = stored.createdAt;
         sessionTitleRef.current = stored.title;
+        pinnedRef.current = Boolean(stored.pinned);
         messagesRef.current = stored.items;
         setMessages(stored.items);
         itemIdRef.current = stored.items.reduce((max, item) => Math.max(max, item.id), 0) + 1;
@@ -602,9 +620,18 @@ export function App({ initialConfig, cwd }) {
             setSessionId(sessionIdRef.current);
             sessionCreatedRef.current = new Date().toISOString();
             sessionTitleRef.current = "New session";
+            pinnedRef.current = false;
             messagesRef.current = [];
             setMessages([]);
             resetUsage();
+        }
+    }
+    function togglePins(ids) {
+        for (const id of ids) {
+            const pinned = toggleSessionPin(id);
+            if (pinned !== null && id === sessionIdRef.current) {
+                pinnedRef.current = pinned;
+            }
         }
     }
     function openSettings(mode = "menu") {
@@ -714,6 +741,47 @@ export function App({ initialConfig, cwd }) {
         });
         persistSession();
     }
+    function exportCurrent(argument) {
+        const agent = agentRef.current;
+        if (!agent) {
+            addItem({ kind: "notice", text: "There is no session to export yet." });
+            return;
+        }
+        persistSession();
+        const sessionId = sessionIdRef.current;
+        const file = resolvePath(cwd, argument.trim() || `weocode-session-${sessionId}.json`);
+        const exported = exportSession(sessionId, file);
+        if (!exported) {
+            addItem({ kind: "error", message: `Could not export session ${sessionId}.` });
+            return;
+        }
+        addItem({ kind: "notice", text: `Exported session to ${displayPath(cwd, file)}` });
+    }
+    function importFromFile(argument) {
+        if (busyRef.current || permissionRef.current || questionRef.current) {
+            addItem({ kind: "notice", text: "Stop the current task first (esc)." });
+            return;
+        }
+        const file = argument.trim();
+        if (!file) {
+            addItem({ kind: "notice", text: "Usage: /import <file.json>" });
+            return;
+        }
+        try {
+            const session = importSession(resolvePath(cwd, file));
+            addItem({
+                kind: "notice",
+                text: `Imported ${session.title} (${session.id}).`,
+            });
+            loadSessionById(session.id);
+        }
+        catch (error) {
+            addItem({
+                kind: "error",
+                message: `Could not import ${file}: ${error.message}`,
+            });
+        }
+    }
     async function runUpdate() {
         if (busyRef.current || permissionRef.current || updatingRef.current)
             return;
@@ -792,8 +860,17 @@ export function App({ initialConfig, cwd }) {
             case "plan":
                 togglePlanMode();
                 break;
+            case "pet":
+                togglePet();
+                break;
             case "compact":
                 compactChat();
+                break;
+            case "export":
+                exportCurrent(argument);
+                break;
+            case "import":
+                importFromFile(argument);
                 break;
             case "update":
                 void runUpdate();
@@ -846,6 +923,7 @@ export function App({ initialConfig, cwd }) {
         setSessionId(sessionIdRef.current);
         sessionCreatedRef.current = new Date().toISOString();
         sessionTitleRef.current = "New session";
+        pinnedRef.current = false;
         messagesRef.current = [];
         setMessages([]);
         resetUsage();
@@ -1060,13 +1138,13 @@ export function App({ initialConfig, cwd }) {
                 : undefined }));
     }
     if (screen === "settings" && active && config) {
-        return (_jsx(Settings, { active: active, config: config, sessionId: sessionId, initialMode: settingsMode, onChangeModel: (model) => switchModel(model, true), onConnectProvider: (providerId) => openSetup(providerId), onLoadSession: loadSessionById, onNewSession: startNewSession, onDeleteSessions: removeSessions, onClose: () => setScreen("chat") }));
+        return (_jsx(Settings, { active: active, config: config, sessionId: sessionId, initialMode: settingsMode, onChangeModel: (model) => switchModel(model, true), onConnectProvider: (providerId) => openSetup(providerId), onLoadSession: loadSessionById, onNewSession: startNewSession, onDeleteSessions: removeSessions, onTogglePinSessions: togglePins, onClose: () => setScreen("chat") }));
     }
     if (!active) {
         return (_jsxs(Box, { paddingX: 1, children: [_jsx(Text, { bold: true, children: "weocode" }), _jsx(Text, { dimColor: true, children: " \u2014 no configuration. Run `weocode setup`." })] }));
     }
     if (messages.length === 0 && !busy && !permission) {
-        return (_jsx(LandingScreen, { active: active, columns: columns, rows: rows, input: input, cursor: cursor, update: updateInfo }));
+        return (_jsx(LandingScreen, { active: active, columns: columns, rows: rows, input: input, cursor: cursor, update: updateInfo, pet: petVisible }));
     }
     const activity = stopping
         ? "stopping"
@@ -1088,7 +1166,22 @@ export function App({ initialConfig, cwd }) {
     const tokenLabel = usage.input + usage.output > 0
         ? `↑${formatTokens(usage.input)} ↓${formatTokens(usage.output)} · `
         : "";
-    return (_jsxs(Box, { flexDirection: "column", height: rows, width: "100%", children: [_jsxs(Box, { paddingX: 2, justifyContent: "space-between", flexShrink: 0, children: [_jsxs(Text, { bold: true, children: ["weocode", planMode ? _jsx(Text, { bold: true, children: " \u00B7 PLAN" }) : null] }), _jsx(Text, { dimColor: true, children: singleLine(cwd, Math.max(12, columns - 16)) })] }), _jsx(Box, { ref: viewportRef, flexGrow: 1, minHeight: 0, overflow: "hidden", contentOffsetY: scrollTop, flexDirection: "column", children: _jsxs(Box, { ref: contentRef, flexDirection: "column", flexShrink: 0, paddingX: 2, children: [messages.length > visibleMessages.length ? (_jsx(Box, { marginTop: 1, children: _jsxs(Text, { dimColor: true, children: [symbols.ellipsis, " ", messages.length - visibleMessages.length, " earlier messages are hidden"] }) })) : null, visibleMessages.map((item) => (_jsx(ItemView, { item: item }, item.id))), permission ? null : _jsx(LiveArea, { live: live })] }) }), question ? (_jsx(Box, { paddingX: 2, flexShrink: 0, children: _jsx(QuestionPanel, { request: question, index: questionIndex }) })) : null, permission ? (_jsx(Box, { paddingX: 2, flexShrink: 0, children: _jsx(PermissionPanel, { request: permission }) })) : null, busy && !permission ? (_jsxs(Box, { paddingX: 2, flexShrink: 0, children: [_jsx(Spinner, {}), _jsxs(Text, { dimColor: true, children: [" ", activity, "\u2026 "] }), _jsx(Elapsed, { startedAt: turnStartedAt })] })) : null, updateProgress ? (_jsxs(Box, { paddingX: 2, flexShrink: 0, children: [_jsx(Spinner, {}), _jsxs(Text, { dimColor: true, children: [" ", updateProgress] })] })) : null, _jsx(Box, { paddingX: 2, marginTop: permission || busy ? 0 : 1, flexShrink: 0, children: _jsx(InputBox, { value: input, cursor: cursor, placeholder: permission
+    const petMood = question
+        ? "question"
+        : permission
+            ? "question"
+            : busy
+                ? live.tool
+                    ? "tool"
+                    : live.text
+                        ? "writing"
+                        : "thinking"
+                : planMode
+                    ? "plan"
+                    : petError
+                        ? "error"
+                        : "idle";
+    return (_jsxs(Box, { flexDirection: "column", height: rows, width: "100%", children: [_jsxs(Box, { paddingX: 2, justifyContent: "space-between", flexShrink: 0, children: [_jsxs(Text, { bold: true, children: ["weocode", planMode ? _jsx(Text, { bold: true, children: " \u00B7 PLAN" }) : null] }), _jsx(Text, { dimColor: true, children: singleLine(cwd, Math.max(12, columns - 16)) })] }), petVisible && rows >= 8 ? (_jsx(Box, { paddingX: 2, flexShrink: 0, children: _jsx(Pet, { mood: petMood, columns: columns }) })) : null, _jsx(Box, { ref: viewportRef, flexGrow: 1, minHeight: 0, overflow: "hidden", contentOffsetY: scrollTop, flexDirection: "column", children: _jsxs(Box, { ref: contentRef, flexDirection: "column", flexShrink: 0, paddingX: 2, children: [messages.length > visibleMessages.length ? (_jsx(Box, { marginTop: 1, children: _jsxs(Text, { dimColor: true, children: [symbols.ellipsis, " ", messages.length - visibleMessages.length, " earlier messages are hidden"] }) })) : null, visibleMessages.map((item) => (_jsx(ItemView, { item: item }, item.id))), permission ? null : _jsx(LiveArea, { live: live })] }) }), question ? (_jsx(Box, { paddingX: 2, flexShrink: 0, children: _jsx(QuestionPanel, { request: question, index: questionIndex }) })) : null, permission ? (_jsx(Box, { paddingX: 2, flexShrink: 0, children: _jsx(PermissionPanel, { request: permission }) })) : null, busy && !permission ? (_jsxs(Box, { paddingX: 2, flexShrink: 0, children: [_jsx(Spinner, {}), _jsxs(Text, { dimColor: true, children: [" ", activity, "\u2026 "] }), _jsx(Elapsed, { startedAt: turnStartedAt })] })) : null, updateProgress ? (_jsxs(Box, { paddingX: 2, flexShrink: 0, children: [_jsx(Spinner, {}), _jsxs(Text, { dimColor: true, children: [" ", updateProgress] })] })) : null, _jsx(Box, { paddingX: 2, marginTop: permission || busy ? 0 : 1, flexShrink: 0, children: _jsx(InputBox, { value: input, cursor: cursor, placeholder: permission
                         ? "waiting for permission…"
                         : question
                             ? "waiting for your answer…"

@@ -24,7 +24,7 @@ import { checkForUpdate, runSelfUpdate, type UpdateInfo } from "../update.js";
 import { formatDoctor, runDoctor } from "../doctor.js";
 import type { PermissionRequest, QuestionRequest } from "../tools/types.js";
 import type { ChatMessage, ToolCall, Usage } from "../providers/types.js";
-import { formatDuration, formatTokens, sanitizeTerminalText, singleLine } from "../util.js";
+import { formatDuration, formatTokens, displayPath, resolvePath, sanitizeTerminalText, singleLine } from "../util.js";
 import { VERSION } from "../version.js";
 import { InputBox } from "./InputBox.js";
 import { Logo } from "./Logo.js";
@@ -32,16 +32,20 @@ import { Markdown } from "./Markdown.js";
 import { ItemView } from "./Message.js";
 import { Onboarding } from "./Onboarding.js";
 import { Settings } from "./Settings.js";
+import { Pet, type PetMood } from "./Pet.js";
 import { symbols, spinnerFrames } from "./theme.js";
 import { parseWheelEvents } from "./mouse.js";
 import type { ChatItem, LiveState } from "./types.js";
 import {
   deleteSession,
   deriveTitle,
+  exportSession,
+  importSession,
   listSessions,
   loadSession,
   newSessionId,
   saveSession,
+  toggleSessionPin,
 } from "../sessions.js";
 
 type MessageItem = Exclude<ChatItem, { kind: "home" }>;
@@ -181,7 +185,10 @@ const HELP_TEXT = `**Commands**
 - \`/sessions\` — open the saved sessions list
 - \`/settings\` — open the settings menu
 - \`/plan\` — toggle read-only plan mode
+- \`/pet\` — toggle the little terminal cat
 - \`/compact\` — summarize older messages to free context
+- \`/export [file]\` — export the current session
+- \`/import <file>\` — import a saved session
 - \`/doctor\` — check config, network, tools, and instructions
 - \`/update\` — check for and install a newer weocode
 - \`/model\` — list models from the provider endpoint
@@ -219,6 +226,7 @@ function LandingScreen({
   input,
   cursor,
   update,
+  pet,
 }: {
   active: ActiveConfig;
   columns: number;
@@ -226,6 +234,7 @@ function LandingScreen({
   input: string;
   cursor: number;
   update: UpdateInfo | null;
+  pet: boolean;
 }) {
   const width = Math.min(76, Math.max(32, columns - 8));
   return (
@@ -238,6 +247,11 @@ function LandingScreen({
         {update ? (
           <Box marginTop={1}>
             <Text bold>{symbols.up} v{update.latest} available · /update</Text>
+          </Box>
+        ) : null}
+        {pet && rows >= 8 ? (
+          <Box width="100%" flexShrink={0}>
+            <Pet mood="idle" columns={columns} />
           </Box>
         ) : null}
         <Box marginTop={1} width={width} flexShrink={0}>
@@ -289,6 +303,7 @@ export function App({ initialConfig, cwd }: AppProps) {
   const sessionIdRef = useRef(sessionId);
   const sessionCreatedRef = useRef(new Date().toISOString());
   const sessionTitleRef = useRef("New session");
+  const pinnedRef = useRef(false);
   const pendingHistoryRef = useRef<ChatMessage[] | null>(null);
   const restoredRef = useRef(false);
 
@@ -320,6 +335,8 @@ export function App({ initialConfig, cwd }: AppProps) {
   const questionRef = useRef<{ resolve: (answer: string) => void } | null>(null);
   const [planMode, setPlanModeState] = useState(false);
   const planModeRef = useRef(false);
+  const [petVisible, setPetVisible] = useState(true);
+  const [petError, setPetError] = useState(false);
 
   const [live, setLive] = useState<LiveState>(EMPTY_LIVE);
   const liveRef = useRef<LiveState>({ text: "", reasoning: "", tool: null });
@@ -361,6 +378,7 @@ export function App({ initialConfig, cwd }: AppProps) {
     setSessionId(stored.id);
     sessionCreatedRef.current = stored.createdAt;
     sessionTitleRef.current = stored.title;
+    pinnedRef.current = Boolean(stored.pinned);
     messagesRef.current = stored.items;
     setMessages(stored.items);
     itemIdRef.current = stored.items.reduce((max, item) => Math.max(max, item.id), 0) + 1;
@@ -529,6 +547,7 @@ export function App({ initialConfig, cwd }: AppProps) {
           inputTokens: usageRef.current.input,
           outputTokens: usageRef.current.output,
         },
+        pinned: pinnedRef.current,
         messages: agent.messages,
         items: messagesRef.current.slice(-400).map((item) =>
           item.kind === "tool" && item.output && item.output.length > 8_000
@@ -592,6 +611,7 @@ export function App({ initialConfig, cwd }: AppProps) {
         addItem({ kind: "notice", text: event.message });
         break;
       case "error":
+        setPetError(true);
         addItem({ kind: "error", message: event.message, hint: event.hint });
         break;
       case "done":
@@ -603,6 +623,7 @@ export function App({ initialConfig, cwd }: AppProps) {
     const agent = getAgent();
     setBusyState(true);
     setStopping(false);
+    setPetError(false);
     resetLive();
     const controller = new AbortController();
     const startedAt = Date.now();
@@ -670,6 +691,12 @@ export function App({ initialConfig, cwd }: AppProps) {
         ? "Plan mode on: read-only. Inspect the workspace, then /plan to implement."
         : "Plan mode off: file writes and commands are available again.",
     });
+  }
+
+  function togglePet(): void {
+    const next = !petVisible;
+    setPetVisible(next);
+    addItem({ kind: "notice", text: next ? "Pet on." : "Pet off." });
   }
 
   function stopCurrent(): void {
@@ -748,6 +775,7 @@ export function App({ initialConfig, cwd }: AppProps) {
     setSessionId(sessionIdRef.current);
     sessionCreatedRef.current = new Date().toISOString();
     sessionTitleRef.current = "New session";
+    pinnedRef.current = false;
     messagesRef.current = [];
     setMessages([]);
     resetUsage();
@@ -774,6 +802,7 @@ export function App({ initialConfig, cwd }: AppProps) {
     setSessionId(stored.id);
     sessionCreatedRef.current = stored.createdAt;
     sessionTitleRef.current = stored.title;
+    pinnedRef.current = Boolean(stored.pinned);
     messagesRef.current = stored.items;
     setMessages(stored.items);
     itemIdRef.current = stored.items.reduce((max, item) => Math.max(max, item.id), 0) + 1;
@@ -793,9 +822,19 @@ export function App({ initialConfig, cwd }: AppProps) {
       setSessionId(sessionIdRef.current);
       sessionCreatedRef.current = new Date().toISOString();
       sessionTitleRef.current = "New session";
+      pinnedRef.current = false;
       messagesRef.current = [];
       setMessages([]);
       resetUsage();
+    }
+  }
+
+  function togglePins(ids: string[]): void {
+    for (const id of ids) {
+      const pinned = toggleSessionPin(id);
+      if (pinned !== null && id === sessionIdRef.current) {
+        pinnedRef.current = pinned;
+      }
     }
   }
 
@@ -908,6 +947,51 @@ export function App({ initialConfig, cwd }: AppProps) {
     persistSession();
   }
 
+  function exportCurrent(argument: string): void {
+    const agent = agentRef.current;
+    if (!agent) {
+      addItem({ kind: "notice", text: "There is no session to export yet." });
+      return;
+    }
+    persistSession();
+    const sessionId = sessionIdRef.current;
+    const file = resolvePath(
+      cwd,
+      argument.trim() || `weocode-session-${sessionId}.json`,
+    );
+    const exported = exportSession(sessionId, file);
+    if (!exported) {
+      addItem({ kind: "error", message: `Could not export session ${sessionId}.` });
+      return;
+    }
+    addItem({ kind: "notice", text: `Exported session to ${displayPath(cwd, file)}` });
+  }
+
+  function importFromFile(argument: string): void {
+    if (busyRef.current || permissionRef.current || questionRef.current) {
+      addItem({ kind: "notice", text: "Stop the current task first (esc)." });
+      return;
+    }
+    const file = argument.trim();
+    if (!file) {
+      addItem({ kind: "notice", text: "Usage: /import <file.json>" });
+      return;
+    }
+    try {
+      const session = importSession(resolvePath(cwd, file));
+      addItem({
+        kind: "notice",
+        text: `Imported ${session.title} (${session.id}).`,
+      });
+      loadSessionById(session.id);
+    } catch (error) {
+      addItem({
+        kind: "error",
+        message: `Could not import ${file}: ${(error as Error).message}`,
+      });
+    }
+  }
+
   async function runUpdate(): Promise<void> {
     if (busyRef.current || permissionRef.current || updatingRef.current) return;
     updatingRef.current = true;
@@ -982,8 +1066,17 @@ export function App({ initialConfig, cwd }: AppProps) {
       case "plan":
         togglePlanMode();
         break;
+      case "pet":
+        togglePet();
+        break;
       case "compact":
         compactChat();
+        break;
+      case "export":
+        exportCurrent(argument);
+        break;
+      case "import":
+        importFromFile(argument);
         break;
       case "update":
         void runUpdate();
@@ -1036,6 +1129,7 @@ export function App({ initialConfig, cwd }: AppProps) {
     setSessionId(sessionIdRef.current);
     sessionCreatedRef.current = new Date().toISOString();
     sessionTitleRef.current = "New session";
+    pinnedRef.current = false;
     messagesRef.current = [];
     setMessages([]);
     resetUsage();
@@ -1279,6 +1373,7 @@ export function App({ initialConfig, cwd }: AppProps) {
         onLoadSession={loadSessionById}
         onNewSession={startNewSession}
         onDeleteSessions={removeSessions}
+        onTogglePinSessions={togglePins}
         onClose={() => setScreen("chat")}
       />
     );
@@ -1302,6 +1397,7 @@ export function App({ initialConfig, cwd }: AppProps) {
         input={input}
         cursor={cursor}
         update={updateInfo}
+        pet={petVisible}
       />
     );
   }
@@ -1329,6 +1425,21 @@ export function App({ initialConfig, cwd }: AppProps) {
     usage.input + usage.output > 0
       ? `↑${formatTokens(usage.input)} ↓${formatTokens(usage.output)} · `
       : "";
+  const petMood: PetMood = question
+    ? "question"
+    : permission
+      ? "question"
+      : busy
+        ? live.tool
+          ? "tool"
+          : live.text
+            ? "writing"
+            : "thinking"
+        : planMode
+          ? "plan"
+          : petError
+            ? "error"
+            : "idle";
 
   return (
     <Box flexDirection="column" height={rows} width="100%">
@@ -1339,6 +1450,12 @@ export function App({ initialConfig, cwd }: AppProps) {
         </Text>
         <Text dimColor>{singleLine(cwd, Math.max(12, columns - 16))}</Text>
       </Box>
+
+      {petVisible && rows >= 8 ? (
+        <Box paddingX={2} flexShrink={0}>
+          <Pet mood={petMood} columns={columns} />
+        </Box>
+      ) : null}
 
       <Box
         ref={viewportRef}

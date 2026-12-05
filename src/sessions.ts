@@ -16,6 +16,7 @@ export interface SessionSummary {
   cwd: string;
   messageCount: number;
   usage?: Usage;
+  pinned?: boolean;
 }
 
 export interface StoredSession extends SessionSummary {
@@ -80,7 +81,11 @@ export function listSessions(): SessionSummary[] {
     if (summary) sessions.push(summary);
   }
 
-  return sessions.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  return sessions.sort(
+    (a, b) =>
+      Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) ||
+      b.updatedAt.localeCompare(a.updatedAt),
+  );
 }
 
 function readSummary(file: string): SessionSummary | null {
@@ -102,6 +107,7 @@ function readSummary(file: string): SessionSummary | null {
       model: typeof record.model === "string" ? record.model : "",
       cwd: typeof record.cwd === "string" ? record.cwd : "",
       messageCount: typeof record.messageCount === "number" ? record.messageCount : 0,
+      pinned: record.pinned === true,
       usage:
         usageRecord &&
         (typeof usageRecord.inputTokens === "number" ||
@@ -150,4 +156,44 @@ export function deleteSession(id: string): boolean {
   } catch {
     return false;
   }
+}
+
+export function toggleSessionPin(id: string): boolean | null {
+  const session = loadSession(id);
+  if (!session) return null;
+  session.pinned = !session.pinned;
+  try {
+    saveSession(session);
+    return session.pinned;
+  } catch {
+    return null;
+  }
+}
+
+export function exportSession(id: string, file: string): StoredSession | null {
+  const session = loadSession(id);
+  if (!session) return null;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${JSON.stringify(session, null, 2)}\n`, { mode: 0o600 });
+  return session;
+}
+
+export function importSession(file: string): StoredSession {
+  const raw = fs.readFileSync(file, "utf8");
+  const data = JSON.parse(raw) as StoredSession;
+  if (!isSummary(data) || !Array.isArray(data.messages) || !Array.isArray(data.items)) {
+    throw new Error("The file is not a weocode session export.");
+  }
+  let id = ID_PATTERN.test(data.id) ? data.id : newSessionId();
+  if (loadSession(id)) id = newSessionId();
+  const now = new Date().toISOString();
+  const session: StoredSession = {
+    ...data,
+    version: 1,
+    id,
+    createdAt: data.createdAt || now,
+    updatedAt: now,
+  };
+  saveSession(session);
+  return session;
 }

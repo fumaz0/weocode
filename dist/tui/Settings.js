@@ -45,7 +45,7 @@ function providerState(config, providerId) {
         return "connected";
     return "off";
 }
-export function Settings({ active, config, sessionId, initialMode = "menu", onChangeModel, onConnectProvider, onLoadSession, onNewSession, onDeleteSessions, onClose, }) {
+export function Settings({ active, config, sessionId, initialMode = "menu", onChangeModel, onConnectProvider, onLoadSession, onNewSession, onDeleteSessions, onTogglePinSessions, onClose, }) {
     const { columns, rows } = useWindowSize();
     const [mode, setMode] = useState(initialMode);
     const [menuIndex, setMenuIndex] = useState(0);
@@ -360,6 +360,19 @@ export function Settings({ active, config, sessionId, initialMode = "menu", onCh
                 setPendingDelete(ids);
             return;
         }
+        if (input.toLowerCase() === "p") {
+            const current = visibleSessions[sessionIndex];
+            const ids = sessionSelected.size > 0
+                ? [...sessionSelected]
+                : current
+                    ? [current.id]
+                    : [];
+            if (ids.length > 0) {
+                onTogglePinSessions(ids);
+                refreshSessions();
+            }
+            return;
+        }
         if (input.toLowerCase() === "r") {
             refreshSessions();
             return;
@@ -407,6 +420,6 @@ export function Settings({ active, config, sessionId, initialMode = "menu", onCh
                                 const isCurrent = session.id === sessionId;
                                 const marked = sessionSelected.has(session.id);
                                 const tokens = (session.usage?.inputTokens ?? 0) + (session.usage?.outputTokens ?? 0);
-                                return (_jsxs(Box, { flexDirection: "column", children: [_jsxs(Text, { dimColor: !selected, children: [_jsx(Text, { dimColor: true, children: marked ? "[x] " : "[ ] " }), _jsxs(Text, { bold: selected, children: [selected ? `${symbols.pointer} ` : "  ", singleLine(session.title, Math.max(20, columns - 40))] }), isCurrent ? _jsx(Text, { dimColor: true, children: " current" }) : null] }), _jsxs(Text, { dimColor: true, children: ["      ", ago(session.updatedAt), " \u00B7 ", session.messageCount, " msg \u00B7", " ", singleLine(session.model || "(model)", 20), tokens > 0 ? ` · ${formatTokens(tokens)} tok` : ""] })] }, session.id));
-                            })] }), pendingDelete ? (_jsx(Box, { marginTop: 1, children: _jsxs(Text, { bold: true, children: [symbols.warning, " Delete ", pendingDelete.length, " ", pendingDelete.length === 1 ? "session" : "sessions", "? press d again \u00B7 esc cancel"] }) })) : null, sessionSelected.size > 0 ? (_jsx(Box, { marginTop: 1, children: _jsxs(Text, { dimColor: true, children: [sessionSelected.size, " selected \u00B7 d delete selected"] }) })) : null, _jsx(Box, { marginTop: 1, children: _jsxs(Text, { dimColor: true, children: [symbols.up, symbols.down, " move \u00B7 space select \u00B7 a all \u00B7 / search \u00B7 enter open \u00B7 n new \u00B7 d delete \u00B7 esc back"] }) })] })) : null, _jsx(Box, { flexGrow: 1 }), _jsx(Text, { dimColor: true, children: "ctrl+w or esc close \u00B7 ctrl+c close" })] }));
+                                return (_jsxs(Box, { flexDirection: "column", children: [_jsxs(Text, { dimColor: !selected, children: [_jsx(Text, { dimColor: true, children: marked ? "[x] " : "[ ] " }), _jsxs(Text, { bold: selected, children: [selected ? `${symbols.pointer} ` : "  ", singleLine(session.title, Math.max(20, columns - 40))] }), session.pinned ? _jsx(Text, { bold: true, children: " \u2605" }) : null, isCurrent ? _jsx(Text, { dimColor: true, children: " current" }) : null] }), _jsxs(Text, { dimColor: true, children: ["      ", ago(session.updatedAt), " \u00B7 ", session.messageCount, " msg \u00B7", " ", singleLine(session.model || "(model)", 20), tokens > 0 ? ` · ${formatTokens(tokens)} tok` : ""] })] }, session.id));
+                            })] }), pendingDelete ? (_jsx(Box, { marginTop: 1, children: _jsxs(Text, { bold: true, children: [symbols.warning, " Delete ", pendingDelete.length, " ", pendingDelete.length === 1 ? "session" : "sessions", "? press d again \u00B7 esc cancel"] }) })) : null, sessionSelected.size > 0 ? (_jsx(Box, { marginTop: 1, children: _jsxs(Text, { dimColor: true, children: [sessionSelected.size, " selected \u00B7 d delete selected"] }) })) : null, _jsx(Box, { marginTop: 1, children: _jsxs(Text, { dimColor: true, children: [symbols.up, symbols.down, " move \u00B7 space select \u00B7 a all \u00B7 / search \u00B7 enter open \u00B7 n new \u00B7 p pin \u00B7 d delete \u00B7 esc back"] }) })] })) : null, _jsx(Box, { flexGrow: 1 }), _jsx(Text, { dimColor: true, children: "ctrl+w or esc close \u00B7 ctrl+c close" })] }));
 }

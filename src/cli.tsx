@@ -2,6 +2,7 @@
 import React from "react";
 import { render, useApp } from "ink";
 import { createInterface, type Interface } from "node:readline/promises";
+import path from "node:path";
 import { Agent } from "./agent.js";
 import {
   configFromEnvironment,
@@ -17,6 +18,7 @@ import { Onboarding } from "./tui/Onboarding.js";
 import { fetchModels, ModelListError } from "./models.js";
 import { checkForUpdate, runSelfUpdate } from "./update.js";
 import { formatDoctor, runDoctor } from "./doctor.js";
+import { exportSession, importSession, listSessions } from "./sessions.js";
 import { VERSION } from "./version.js";
 import { maskSecret, sanitizeTerminalText, singleLine } from "./util.js";
 import type { AgentEvent } from "./agent.js";
@@ -29,6 +31,9 @@ Usage
   weocode setup              configure provider, API key, and model
   weocode models             list models from the active endpoint
   weocode doctor             check config, network, tools, and instructions
+  weocode export [--session id] [--output file]
+                             export a saved session to JSON
+  weocode import <file>      import a weocode session
   weocode update [--check]   check for and install a newer weocode
   weocode config             show the active configuration
 
@@ -99,6 +104,52 @@ async function doctorCommand(): Promise<void> {
   const report = await runDoctor({ cwd: process.cwd() });
   console.log(formatDoctor(report));
   if (!report.ok) process.exitCode = 1;
+}
+
+function exportCommand(args: string[]): void {
+  let sessionId = "";
+  let output = "";
+  for (let index = 0; index < args.length; index += 1) {
+    if ((args[index] === "--session" || args[index] === "-s") && args[index + 1]) {
+      sessionId = args[index + 1]!;
+      index += 1;
+    } else if ((args[index] === "--output" || args[index] === "-o") && args[index + 1]) {
+      output = args[index + 1]!;
+      index += 1;
+    }
+  }
+  const sessions = listSessions();
+  const id = sessionId || sessions[0]?.id;
+  if (!id) {
+    console.error("weocode: no saved sessions to export.");
+    process.exitCode = 1;
+    return;
+  }
+  const file = path.resolve(output || `weocode-session-${id}.json`);
+  const exported = exportSession(id, file);
+  if (!exported) {
+    console.error(`weocode: could not export session ${id}.`);
+    process.exitCode = 1;
+    return;
+  }
+  console.log(`Exported ${exported.title}`);
+  console.log(`  ${file}`);
+}
+
+function importCommand(file: string): void {
+  if (!file) {
+    console.error("Usage: weocode import <file>");
+    process.exitCode = 1;
+    return;
+  }
+  try {
+    const session = importSession(path.resolve(file));
+    console.log(`Imported ${session.title}`);
+    console.log(`  ${session.id}`);
+  } catch (error) {
+    console.error(`weocode: could not import ${file}: ${(error as Error).message}`);
+    process.exitCode = 1;
+  }
 }
 
 async function updateCommand(checkOnly: boolean, force: boolean): Promise<void> {
@@ -448,6 +499,14 @@ async function main(): Promise<void> {
   }
   if (command === "doctor") {
     await doctorCommand();
+    return;
+  }
+  if (command === "export") {
+    exportCommand(filtered.slice(1));
+    return;
+  }
+  if (command === "import") {
+    importCommand(filtered[1] ?? "");
     return;
   }
   if (command === "update") {

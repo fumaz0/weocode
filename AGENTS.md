@@ -19,6 +19,8 @@ Repository: https://github.com/fumaz0/weocode
 - Questions: the `question` tool opens a multiple-choice panel in the TUI and a numbered prompt in `weocode run`.
 - Web search: `websearch` uses DuckDuckGo lite, with `WEOCODE_SEARCH_URL` for tests/forks.
 - Mouse wheel scrolling: SGR mouse reports are parsed in `src/tui/mouse.ts`; the chat enables mouse tracking only on the chat screen.
+- Pet: `src/tui/Pet.tsx` renders a moving terminal cat with moods for thinking/writing/tool/error/plan/question; `/pet` toggles it.
+- Session pin/export/import: `toggleSessionPin`, `exportSession`, and `importSession` in `src/sessions.ts`; `p` pins from the settings session list.
 - Sessions: search, multi-select, and delete from `ctrl+w` → Sessions.
 
 ## Releases
