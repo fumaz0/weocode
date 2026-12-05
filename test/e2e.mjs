@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { isSafeBashCommand } from "../dist/tools/safety.js";
 import { loadInstructions } from "../dist/instructions.js";
 import { compactMessages } from "../dist/context.js";
+import { parseWheelEvents } from "../dist/tui/mouse.js";
 
 const root = await fsp.mkdtemp(path.join(os.tmpdir(), "weocode-e2e-"));
 const cli = path.resolve("dist/cli.js");
@@ -451,6 +452,13 @@ await check("context compaction summarizes old messages", async () => {
   assert.ok(compacted.removed > 0);
   assert.ok(compacted.afterTokens < compacted.beforeTokens);
   assert.match(compacted.messages[1].content, /Summary of earlier work/);
+});
+
+await check("mouse wheel parser", async () => {
+  assert.deepEqual(parseWheelEvents("\x1b[<64;10;5M"), ["up"]);
+  assert.deepEqual(parseWheelEvents("\x1b[<65;10;5M"), ["down"]);
+  assert.deepEqual(parseWheelEvents("\x1b[<64;10;5M\x1b[<65;10;5M"), ["up", "down"]);
+  assert.deepEqual(parseWheelEvents("hello"), []);
 });
 
 await check("doctor reports a healthy setup", async () => {

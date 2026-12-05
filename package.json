@@ -1,6 +1,6 @@
 {
   "name": "weocode",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "A monochrome terminal coding agent. Bring your own model.",
   "type": "module",
   "license": "MIT",

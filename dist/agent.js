@@ -45,6 +45,13 @@ export class Agent {
     get isPlanMode() {
         return this.planMode;
     }
+    compactSession(keep = 6) {
+        const result = compactMessages(this.messages, { limitTokens: 0, keep });
+        if (!result)
+            return null;
+        this.messages = result.messages;
+        return result;
+    }
     refreshSystem() {
         this.instructions = loadInstructions(this.cwd);
         this.system = buildSystemPrompt({
@@ -95,7 +102,7 @@ export class Agent {
                 steps++;
                 onEvent({ type: "assistant_start" });
                 const compaction = compactMessages(this.messages, {
-                    limitTokens: this.contextLimitTokens,
+                    limitTokens: Math.floor(this.contextLimitTokens * 0.8),
                 });
                 if (compaction) {
                     this.messages = compaction.messages;

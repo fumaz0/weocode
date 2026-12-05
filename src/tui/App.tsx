@@ -33,6 +33,7 @@ import { ItemView } from "./Message.js";
 import { Onboarding } from "./Onboarding.js";
 import { Settings } from "./Settings.js";
 import { symbols, spinnerFrames } from "./theme.js";
+import { parseWheelEvents } from "./mouse.js";
 import type { ChatItem, LiveState } from "./types.js";
 import {
   deleteSession,
@@ -180,6 +181,7 @@ const HELP_TEXT = `**Commands**
 - \`/sessions\` — open the saved sessions list
 - \`/settings\` — open the settings menu
 - \`/plan\` — toggle read-only plan mode
+- \`/compact\` — summarize older messages to free context
 - \`/doctor\` — check config, network, tools, and instructions
 - \`/update\` — check for and install a newer weocode
 - \`/model\` — list models from the provider endpoint
@@ -338,6 +340,8 @@ export function App({ initialConfig, cwd }: AppProps) {
   const maxScrollTop = Math.max(0, content.height - viewportHeight);
   const [scrollRequest, setScrollRequest] = useState(Number.POSITIVE_INFINITY);
   const scrollTop = viewportHeight > 0 ? Math.min(scrollRequest, maxScrollTop) : 0;
+  const scrollMetaRef = useRef({ top: 0, max: 0 });
+  scrollMetaRef.current = { top: scrollTop, max: maxScrollTop };
   const visibleMessages = useMemo(
     () => (messages.length > 240 ? messages.slice(-240) : messages),
     [messages],
@@ -377,6 +381,31 @@ export function App({ initialConfig, cwd }: AppProps) {
       cancelled = true;
     };
   }, [config]);
+
+  useEffect(() => {
+    if (screen !== "chat" || !process.stdin.isTTY || !process.stdout.isTTY) return;
+    const enable = "\x1b[?1000h\x1b[?1006h";
+    const disable = "\x1b[?1000l\x1b[?1006l";
+    process.stdout.write(enable);
+    const onData = (chunk: Buffer | string): void => {
+      const directions = parseWheelEvents(chunk.toString());
+      if (directions.length === 0) return;
+      for (const direction of directions) {
+        const { top, max } = scrollMetaRef.current;
+        if (direction === "up") {
+          setScrollRequest(Math.max(0, top - 3));
+        } else {
+          const next = top + 3;
+          setScrollRequest(next >= max - 1 ? Number.POSITIVE_INFINITY : next);
+        }
+      }
+    };
+    process.stdin.on("data", onData);
+    return () => {
+      process.stdin.off("data", onData);
+      process.stdout.write(disable);
+    };
+  }, [screen]);
 
   const askPermission = useCallback((request: PermissionRequest): Promise<PermissionDecision> => {
     return new Promise((resolve) => {
@@ -857,6 +886,28 @@ export function App({ initialConfig, cwd }: AppProps) {
     );
   }
 
+  function compactChat(): void {
+    if (busyRef.current || permissionRef.current || questionRef.current) {
+      addItem({ kind: "notice", text: "Stop the current task first (esc)." });
+      return;
+    }
+    const agent = agentRef.current;
+    if (!agent) {
+      addItem({ kind: "notice", text: "There is no conversation to compact yet." });
+      return;
+    }
+    const result = agent.compactSession(6);
+    if (!result) {
+      addItem({ kind: "notice", text: "Not enough history to compact." });
+      return;
+    }
+    addItem({
+      kind: "notice",
+      text: `Compacted ${result.removed} earlier messages (${formatTokens(result.beforeTokens)} → ${formatTokens(result.afterTokens)} tokens).`,
+    });
+    persistSession();
+  }
+
   async function runUpdate(): Promise<void> {
     if (busyRef.current || permissionRef.current || updatingRef.current) return;
     updatingRef.current = true;
@@ -931,6 +982,9 @@ export function App({ initialConfig, cwd }: AppProps) {
       case "plan":
         togglePlanMode();
         break;
+      case "compact":
+        compactChat();
+        break;
       case "update":
         void runUpdate();
         break;
@@ -1000,6 +1054,7 @@ export function App({ initialConfig, cwd }: AppProps) {
 
   useInput(
     (inputValue, key) => {
+      if (inputValue.includes("\x1b[<")) return;
       if (key.ctrl && inputValue === "c") {
         handleCtrlC();
         return;
@@ -1261,7 +1316,7 @@ export function App({ initialConfig, cwd }: AppProps) {
           ? "thinking"
           : "thinking";
 
-  const scrollHint = maxScrollTop > 0 ? " · pgup/pgdn scroll" : "";
+  const scrollHint = maxScrollTop > 0 ? " · wheel/pgup/pgdn scroll" : "";
   const hints =
     columns < 72
       ? busy

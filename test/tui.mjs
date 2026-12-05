@@ -505,6 +505,14 @@ await check("question tool with choices", async () => {
   resetCursor();
 });
 
+await check("compact command", async () => {
+  await type("/compact");
+  await press("\r", 100);
+  await waitFor("Compacted", 5000);
+  console.log("ok - compact");
+  resetCursor();
+});
+
 await check("permission deny", async () => {
   await type("DENY a file");
   await press("\r", 100);

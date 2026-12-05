@@ -21,7 +21,7 @@ A minimal, monochrome coding agent for the terminal. Bring your own model.
 - **Sessions** — every conversation is saved to `~/.weocode/sessions`; search, multi-select, and delete old sessions from the settings menu.
 - **Project instructions** — reads `AGENTS.md`, `WEOCODE.md`, and `CLAUDE.md` from the global config directory and the project tree.
 - **Token counter** — shows input and output tokens for the current session in the footer.
-- **Context compaction** — when the context grows too large, older steps are replaced with a compact summary instead of being dropped blindly.
+- **Context compaction** — when the context grows too large, older steps are replaced with a compact summary instead of being dropped blindly. Use `/compact` to do it manually.
 - **Plan mode** — `/plan` or `weocode run --plan` keeps the agent read-only while it inspects the workspace and proposes a plan.
 - **Questions** — the agent can ask multiple-choice questions and wait for your answer before continuing.
 - **Web search** — the `websearch` tool finds current documentation and errors without leaving the terminal.
@@ -107,6 +107,7 @@ Inside the chat:
 | `/sessions` | Open the saved sessions list. |
 | `/settings` | Open the settings menu. |
 | `/plan` | Toggle read-only plan mode. |
+| `/compact` | Summarize older messages to free context. |
 | `/doctor` | Run diagnostics and show what needs fixing. |
 | `/update` | Check for and install a newer weocode. |
 | `/clear` | Clear the conversation and start fresh. |
@@ -115,7 +116,7 @@ Inside the chat:
 | `/setup` | Change provider, endpoint, or API key. |
 | `/exit` | Quit. |
 
-Keyboard: `enter` sends, `shift+enter` or `ctrl+j` inserts a newline, `esc` stops the current task, `ctrl+w` opens settings, `page up`/`page down` scrolls the transcript, `up`/`down` walks prompt history, `ctrl+c` aborts or quits. The UI uses the terminal's alternate screen, so your shell scrollback is restored when you exit.
+Keyboard: `enter` sends, `shift+enter` or `ctrl+j` inserts a newline, `esc` stops the current task, `ctrl+w` opens settings, the mouse wheel / `page up` / `page down` scrolls the transcript, `up`/`down` walks prompt history, `ctrl+c` aborts or quits. The UI uses the terminal's alternate screen, so your shell scrollback is restored when you exit.
 
 ## Settings and sessions
 
@@ -132,7 +133,7 @@ Sessions are stored as individual JSON files under `~/.weocode/sessions`. Each o
 
 - `/plan` toggles read-only plan mode. In plan mode the agent can use `read`, `list`, `glob`, `grep`, `fetch`, `websearch`, and `question`; `write`, `edit`, and `bash` are unavailable. Leave plan mode with `/plan` to let it implement. `weocode run "task" --plan` does the same for one-shot runs.
 - The `question` tool lets the agent ask a multiple-choice question. The TUI shows the choices with arrow keys and enter; `weocode run` prints a numbered prompt. In non-interactive runs the tool tells the model to choose a reasonable default.
-- When the estimated context exceeds `WEOCODE_CONTEXT_LIMIT` (default 100k tokens), older messages are replaced with a compact summary of the work so far. The transcript keeps showing the full history.
+- When the estimated context exceeds `WEOCODE_CONTEXT_LIMIT` (default 100k tokens), older messages are replaced with a compact summary of the work so far. `/compact` does the same on demand. The transcript keeps showing the full history.
 
 ## Updates
 
