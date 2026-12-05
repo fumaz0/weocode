@@ -195,7 +195,7 @@ function LandingScreen({
         <Box marginTop={1}>
           <Text dimColor>terminal coding agent</Text>
         </Box>
-        <Box marginTop={1} width={width}>
+        <Box marginTop={1} width={width} flexShrink={0}>
           <InputBox
             value={input}
             cursor={cursor}
@@ -1027,7 +1027,7 @@ export function App({ initialConfig, cwd }: AppProps) {
 
   return (
     <Box flexDirection="column" height={rows} width="100%">
-      <Box paddingX={2} justifyContent="space-between">
+      <Box paddingX={2} justifyContent="space-between" flexShrink={0}>
         <Text bold>weocode</Text>
         <Text dimColor>{singleLine(cwd, Math.max(12, columns - 16))}</Text>
       </Box>
@@ -1063,14 +1063,14 @@ export function App({ initialConfig, cwd }: AppProps) {
       ) : null}
 
       {busy && !permission ? (
-        <Box paddingX={2}>
+        <Box paddingX={2} flexShrink={0}>
           <Spinner />
           <Text dimColor> {activity}… </Text>
           <Elapsed startedAt={turnStartedAt} />
         </Box>
       ) : null}
 
-      <Box paddingX={2} marginTop={permission || busy ? 0 : 1}>
+      <Box paddingX={2} marginTop={permission || busy ? 0 : 1} flexShrink={0}>
         <InputBox
           value={input}
           cursor={cursor}
@@ -1085,7 +1085,7 @@ export function App({ initialConfig, cwd }: AppProps) {
         />
       </Box>
 
-      <Box paddingX={2} justifyContent="space-between">
+      <Box paddingX={2} justifyContent="space-between" flexShrink={0}>
         <Text dimColor>{hints}</Text>
         {columns >= 100 ? (
           <Text dimColor>
