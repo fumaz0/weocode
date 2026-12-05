@@ -44,10 +44,11 @@ irm https://raw.githubusercontent.com/fumaz0/weocode/main/install.ps1 | iex
 ```
 
 The installer installs the prebuilt package from the GitHub repository. Set `WEOCODE_REPO=owner/repo` to install from a fork or another branch with `WEOCODE_REF`. Set `WEOCODE_NPM_PACKAGE` to install an npm tarball instead.
+
 From source:
 
 ```bash
-git clone <this-repo> weocode
+git clone https://github.com/fumaz0/weocode.git
 cd weocode
 npm install
 npm run build

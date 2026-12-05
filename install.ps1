@@ -7,6 +7,10 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+if ($env:WEOCODE_DRY_RUN -eq "1") {
+  $DryRun = $true
+}
+
 $DefaultRepo = "fumaz0/weocode"
 $DefaultRef = "main"
 

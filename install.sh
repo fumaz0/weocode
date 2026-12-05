@@ -10,6 +10,10 @@ PACKAGE="${WEOCODE_NPM_PACKAGE:-}"
 DRY_RUN=0
 WORKDIR=""
 
+if [ "${WEOCODE_DRY_RUN:-0}" = "1" ]; then
+  DRY_RUN=1
+fi
+
 usage() {
   cat <<'EOF'
 Install weocode.
