@@ -9,6 +9,13 @@ Repository: https://github.com/fumaz0/weocode
 - Run `npm test` before committing code changes.
 - Keep `dist/` up to date: the one-command installer ships the prebuilt files, so run `npm run build` and commit `dist/` with source changes.
 
+## Releases
+
+- Bump the version in `package.json` (and `package-lock.json`). `src/version.ts` reads it at runtime.
+- The update check compares that version with `package.json` on `main`.
+- `/update` and `weocode update` run `npm pack github:fumaz0/weocode#main` and install the tarball globally.
+- `WEOCODE_UPDATE_URL` overrides the version manifest (used by tests).
+
 ## Install
 
 - `install.sh` — macOS, Linux, Git Bash

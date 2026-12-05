@@ -7,6 +7,7 @@ import { configFromEnvironment, getActiveConfig, isConfigUsable, loadConfig, } f
 import { App } from "./tui/App.js";
 import { Onboarding } from "./tui/Onboarding.js";
 import { fetchModels, ModelListError } from "./models.js";
+import { checkForUpdate, runSelfUpdate } from "./update.js";
 import { VERSION } from "./version.js";
 import { maskSecret, sanitizeTerminalText, singleLine } from "./util.js";
 const HELP = `weocode — a terminal coding agent
@@ -16,6 +17,7 @@ Usage
   weocode run <prompt>       run a single task non-interactively
   weocode setup              configure provider, API key, and model
   weocode models             list models from the active endpoint
+  weocode update [--check]   check for and install a newer weocode
   weocode config             show the active configuration
 
 Options
@@ -79,6 +81,32 @@ async function modelsCommand() {
         }
         process.exitCode = 1;
     }
+}
+async function updateCommand(checkOnly, force) {
+    const info = await checkForUpdate();
+    if (!info) {
+        console.error("weocode: could not check for updates. Check your connection and try again.");
+        process.exitCode = 1;
+        return;
+    }
+    if (!info.available && !force) {
+        console.log(`weocode v${VERSION} is up to date.`);
+        return;
+    }
+    if (info.available) {
+        console.log(`Update available: v${VERSION} → v${info.latest}`);
+    }
+    if (checkOnly) {
+        if (info.available)
+            console.log("Run `weocode update` to install it.");
+        return;
+    }
+    console.log("");
+    const result = await runSelfUpdate((message) => console.log(message));
+    console.log("");
+    console.log(result.ok ? `✓ ${result.message}` : `✗ ${result.message}`);
+    if (!result.ok)
+        process.exitCode = 1;
 }
 function SetupApp({ initialConfig, onSaved, }) {
     const { exit } = useApp();
@@ -313,6 +341,10 @@ async function main() {
     }
     if (command === "models") {
         await modelsCommand();
+        return;
+    }
+    if (command === "update") {
+        await updateCommand(filtered.includes("--check"), filtered.includes("--force"));
         return;
     }
     if (command === "config") {

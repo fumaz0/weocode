@@ -136,6 +136,11 @@ const server = http.createServer((req, res) => {
     );
     return;
   }
+  if (req.method === "GET" && req.url === "/update.json") {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ version: "99.0.0" }));
+    return;
+  }
   if (req.method === "GET" && req.url === "/_state") {
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify(requests));
@@ -331,6 +336,22 @@ await check("models command lists models from the endpoint", async () => {
   assert.match(result.stdout, /mock-model/);
   assert.match(result.stdout, /mock-extra/);
   assert.match(result.stdout, /2 models/);
+});
+
+await check("update command checks for a newer version", async () => {
+  const home = path.join(root, "home-update");
+  const project = path.join(root, "update");
+  fs.mkdirSync(project, { recursive: true });
+  writeConfig(home, "custom", "mock-model");
+  const result = await runCli(["update", "--check"], {
+    home,
+    cwd: project,
+    env: { WEOCODE_UPDATE_URL: `http://127.0.0.1:${port}/update.json` },
+  });
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /Update available/);
+  assert.match(result.stdout, /99\.0\.0/);
+  assert.match(result.stdout, /weocode update/);
 });
 
 await check("config command", async () => {

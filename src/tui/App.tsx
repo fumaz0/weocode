@@ -20,6 +20,7 @@ import {
 } from "../config.js";
 import { getTool } from "../tools/index.js";
 import { fetchModels } from "../models.js";
+import { checkForUpdate, runSelfUpdate, type UpdateInfo } from "../update.js";
 import type { PermissionRequest } from "../tools/types.js";
 import type { ChatMessage, ToolCall } from "../providers/types.js";
 import { formatDuration, sanitizeTerminalText, singleLine } from "../util.js";
@@ -146,6 +147,7 @@ const HELP_TEXT = `**Commands**
 - \`/clear\` — clear the conversation (alias for /new)
 - \`/sessions\` — open the saved sessions list
 - \`/settings\` — open the settings menu
+- \`/update\` — check for and install a newer weocode
 - \`/model\` — list models from the provider endpoint
 - \`/model <name>\` — switch the active model
 - \`/setup\` — change provider, endpoint, or API key
@@ -180,12 +182,14 @@ function LandingScreen({
   rows,
   input,
   cursor,
+  update,
 }: {
   active: ActiveConfig;
   columns: number;
   rows: number;
   input: string;
   cursor: number;
+  update: UpdateInfo | null;
 }) {
   const width = Math.min(76, Math.max(32, columns - 8));
   return (
@@ -195,6 +199,11 @@ function LandingScreen({
         <Box marginTop={1}>
           <Text dimColor>terminal coding agent</Text>
         </Box>
+        {update ? (
+          <Box marginTop={1}>
+            <Text bold>{symbols.up} v{update.latest} available · /update</Text>
+          </Box>
+        ) : null}
         <Box marginTop={1} width={width} flexShrink={0}>
           <InputBox
             value={input}
@@ -271,6 +280,11 @@ export function App({ initialConfig, cwd }: AppProps) {
   const liveRef = useRef<LiveState>({ text: "", reasoning: "", tool: null });
   const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [updateProgress, setUpdateProgress] = useState<string | null>(null);
+  const updateCheckedRef = useRef(false);
+  const updatingRef = useRef(false);
+
   const active: ActiveConfig | null = config ? getActiveConfig(config) : null;
 
   const viewportRef = useRef<DOMElement | null>(null);
@@ -306,6 +320,18 @@ export function App({ initialConfig, cwd }: AppProps) {
     pendingHistoryRef.current = stored.messages;
     setScrollRequest(Number.POSITIVE_INFINITY);
   }, [config, cwd]);
+
+  useEffect(() => {
+    if (updateCheckedRef.current || !config || !isConfigUsable(config)) return;
+    updateCheckedRef.current = true;
+    let cancelled = false;
+    void checkForUpdate().then((info) => {
+      if (!cancelled && info?.available) setUpdateInfo(info);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [config]);
 
   const askPermission = useCallback((request: PermissionRequest): Promise<PermissionDecision> => {
     return new Promise((resolve) => {
@@ -694,6 +720,46 @@ export function App({ initialConfig, cwd }: AppProps) {
     }
   }
 
+  async function runUpdate(): Promise<void> {
+    if (busyRef.current || permissionRef.current || updatingRef.current) return;
+    updatingRef.current = true;
+    try {
+      let info = updateInfo;
+      if (!info) {
+        setUpdateProgress("Checking for updates…");
+        info = await checkForUpdate();
+        if (!info) {
+          addItem({
+            kind: "error",
+            message: "Could not check for updates.",
+            hint: "Check your connection, or reinstall with the command from the README.",
+          });
+          return;
+        }
+        if (info.available) setUpdateInfo(info);
+      }
+      if (!info.available) {
+        addItem({ kind: "notice", text: `weocode v${VERSION} is up to date.` });
+        return;
+      }
+      addItem({ kind: "info", text: `Updating weocode to v${info.latest}…` });
+      const result = await runSelfUpdate((message) => setUpdateProgress(message));
+      if (result.ok) {
+        setUpdateInfo(null);
+        addItem({ kind: "notice", text: result.message });
+      } else {
+        addItem({
+          kind: "error",
+          message: result.message,
+          hint: "If the running install cannot be replaced, reinstall with the one-line command from the README.",
+        });
+      }
+    } finally {
+      setUpdateProgress(null);
+      updatingRef.current = false;
+    }
+  }
+
   function handleCommand(raw: string): void {
     const [name, ...rest] = raw.slice(1).trim().split(/\s+/);
     const argument = rest.join(" ").trim();
@@ -718,6 +784,9 @@ export function App({ initialConfig, cwd }: AppProps) {
         break;
       case "settings":
         openSettings("menu");
+        break;
+      case "update":
+        void runUpdate();
         break;
       case "sessions":
         openSettings("sessions");
@@ -1001,6 +1070,7 @@ export function App({ initialConfig, cwd }: AppProps) {
         rows={rows}
         input={input}
         cursor={cursor}
+        update={updateInfo}
       />
     );
   }
@@ -1070,6 +1140,13 @@ export function App({ initialConfig, cwd }: AppProps) {
         </Box>
       ) : null}
 
+      {updateProgress ? (
+        <Box paddingX={2} flexShrink={0}>
+          <Spinner />
+          <Text dimColor> {updateProgress}</Text>
+        </Box>
+      ) : null}
+
       <Box paddingX={2} marginTop={permission || busy ? 0 : 1} flexShrink={0}>
         <InputBox
           value={input}
@@ -1089,10 +1166,23 @@ export function App({ initialConfig, cwd }: AppProps) {
         <Text dimColor>{hints}</Text>
         {columns >= 100 ? (
           <Text dimColor>
+            {updateInfo ? (
+              <Text bold>
+                {symbols.up} v{updateInfo.latest} · /update ·{" "}
+              </Text>
+            ) : null}
             {active.providerName} · {singleLine(active.model, 24)} · v{VERSION}
           </Text>
         ) : (
-          <Text dimColor>v{VERSION}</Text>
+          <Text dimColor>
+            {updateInfo ? (
+              <Text bold>
+                {symbols.up} v{updateInfo.latest} · /update
+              </Text>
+            ) : (
+              <Text>v{VERSION}</Text>
+            )}
+          </Text>
         )}
       </Box>
     </Box>

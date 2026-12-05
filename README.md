@@ -19,6 +19,7 @@ A minimal, monochrome coding agent for the terminal. Bring your own model.
 - **Settings menu** — press `ctrl+w` to switch models, connect any provider, or manage sessions without typing commands.
 - **Providers** — the settings menu lists every provider with its status and lets you connect or reconfigure one in place.
 - **Sessions** — every conversation is saved to `~/.weocode/sessions`; reopen weocode to continue the latest one, or switch between them from the settings menu.
+- **Self-update** — weocode checks GitHub for a newer version and installs it with `/update` or `weocode update`.
 - **Full-screen interface** — a centered launch screen, a scrollable transcript, and a fixed input bar, all in the terminal's alternate screen.
 - **Streaming responses** with a clean black-and-white TUI.
 - **Real tools** — files, shell, search, and web fetch.
@@ -83,6 +84,7 @@ Then describe a task:
 | `weocode run "task"` | Run a single task and print the result. |
 | `weocode setup` | Re-run provider and model setup. |
 | `weocode models` | List models from the active endpoint. |
+| `weocode update [--check]` | Check for and install a newer version. |
 | `weocode config` | Show the active configuration (key masked). |
 | `weocode --help` | Show help. |
 | `weocode --version` | Show the version. |
@@ -95,6 +97,7 @@ Inside the chat:
 | `/new` | Start a new session. |
 | `/sessions` | Open the saved sessions list. |
 | `/settings` | Open the settings menu. |
+| `/update` | Check for and install a newer weocode. |
 | `/clear` | Clear the conversation and start fresh. |
 | `/model` | List models from the provider endpoint. |
 | `/model <name>` | Switch the active model. |
@@ -113,6 +116,24 @@ Press `ctrl+w` anywhere in the chat to open the settings menu:
 - **New session** — start a fresh conversation without leaving the menu.
 
 Sessions are stored as individual JSON files under `~/.weocode/sessions`. Each one keeps the full agent history, the transcript, the model, and the working directory. On startup weocode resumes the most recent session for the current directory; `/new` or the menu's **New session** starts a fresh one. Use `/sessions` to jump straight to the list.
+
+## Updates
+
+weocode checks the `fumaz0/weocode` repository for a newer version when the chat starts. If one is available, the launch screen and the footer show it:
+
+```
+↑ v0.1.2 available · /update
+```
+
+Run `/update` to install it, or use the CLI:
+
+```bash
+weocode update           # install the latest version
+weocode update --check   # only check, do not install
+weocode update --force   # reinstall even when already current
+```
+
+The updater packs the latest release from GitHub and installs it with `npm install -g`; restart weocode after it finishes. Set `WEOCODE_REPO` and `WEOCODE_REF` to update from a fork or another branch.
 
 ## Providers
 

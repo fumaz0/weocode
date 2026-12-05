@@ -10,6 +10,8 @@ import { render } from "ink";
 import { App } from "../dist/tui/App.js";
 
 process.env.NO_COLOR = "1";
+process.env.WEOCODE_CONNECT_TIMEOUT = "2000";
+process.env.NO_PROXY = "127.0.0.1,localhost";
 delete process.env.WEOCODE_API_KEY;
 delete process.env.WEOCODE_MODEL;
 delete process.env.WEOCODE_PROVIDER;
@@ -31,6 +33,11 @@ function chunk(delta, finish = null) {
 }
 
 const server = http.createServer((req, res) => {
+  if (req.method === "GET" && req.url === "/update.json") {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ version: "9.9.9" }));
+    return;
+  }
   if (req.method === "GET" && req.url.endsWith("/models")) {
     res.writeHead(200, { "content-type": "application/json" });
     res.end(
@@ -185,6 +192,7 @@ const server = http.createServer((req, res) => {
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const port = server.address().port;
 process.env.WEOCODE_BASE_URL = `http://127.0.0.1:${port}/v1`;
+process.env.WEOCODE_UPDATE_URL = `http://127.0.0.1:${port}/update.json`;
 
 const input = new PassThrough();
 input.isTTY = true;
@@ -301,6 +309,8 @@ await check("model -> confirm", async () => {
 await check("save -> chat", async () => {
   await press("\r", 400);
   await waitFor("terminal coding agent");
+  await waitFor("available · /update", 20000);
+  expectSince("update notice", "v9.9.9");
   const config = JSON.parse(fs.readFileSync(path.join(home, "config.json"), "utf8"));
   assert.equal(config.provider, "deepseek");
   assert.equal(config.providers.deepseek.apiKey, "sk-test-key");
@@ -313,6 +323,8 @@ await check("send message and stream reply", async () => {
   await type("hello");
   await press("\r", 100);
   await waitFor("mock reply");
+  await waitFor("v9.9.9 · /update", 20000);
+  expectSince("update footer", "v9.9.9");
   console.log("ok - send message and stream reply");
   resetCursor();
 });

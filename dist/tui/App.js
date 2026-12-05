@@ -5,6 +5,7 @@ import { Agent } from "../agent.js";
 import { createConfig, getActiveConfig, isConfigUsable, saveConfig, } from "../config.js";
 import { getTool } from "../tools/index.js";
 import { fetchModels } from "../models.js";
+import { checkForUpdate, runSelfUpdate } from "../update.js";
 import { formatDuration, sanitizeTerminalText, singleLine } from "../util.js";
 import { VERSION } from "../version.js";
 import { InputBox } from "./InputBox.js";
@@ -68,6 +69,7 @@ const HELP_TEXT = `**Commands**
 - \`/clear\` — clear the conversation (alias for /new)
 - \`/sessions\` — open the saved sessions list
 - \`/settings\` — open the settings menu
+- \`/update\` — check for and install a newer weocode
 - \`/model\` — list models from the provider endpoint
 - \`/model <name>\` — switch the active model
 - \`/setup\` — change provider, endpoint, or API key
@@ -84,9 +86,9 @@ const HELP_TEXT = `**Commands**
 function KeyHints({ items }) {
     return (_jsx(Box, { flexWrap: "wrap", justifyContent: "center", children: items.map(([key, label], index) => (_jsxs(React.Fragment, { children: [index > 0 ? _jsx(Text, { dimColor: true, children: " \u00B7 " }) : null, _jsx(Text, { bold: true, children: key }), _jsxs(Text, { dimColor: true, children: [" ", label] })] }, key))) }));
 }
-function LandingScreen({ active, columns, rows, input, cursor, }) {
+function LandingScreen({ active, columns, rows, input, cursor, update, }) {
     const width = Math.min(76, Math.max(32, columns - 8));
-    return (_jsxs(Box, { flexDirection: "column", height: rows, width: "100%", paddingX: 2, paddingY: 1, children: [_jsxs(Box, { flexGrow: 1, flexDirection: "column", alignItems: "center", justifyContent: "center", children: [_jsx(Logo, { width: columns }), _jsx(Box, { marginTop: 1, children: _jsx(Text, { dimColor: true, children: "terminal coding agent" }) }), _jsx(Box, { marginTop: 1, width: width, flexShrink: 0, children: _jsx(InputBox, { value: input, cursor: cursor, placeholder: "Ask weocode to build something\u2026" }) }), _jsx(Box, { marginTop: 1, children: _jsx(KeyHints, { items: [
+    return (_jsxs(Box, { flexDirection: "column", height: rows, width: "100%", paddingX: 2, paddingY: 1, children: [_jsxs(Box, { flexGrow: 1, flexDirection: "column", alignItems: "center", justifyContent: "center", children: [_jsx(Logo, { width: columns }), _jsx(Box, { marginTop: 1, children: _jsx(Text, { dimColor: true, children: "terminal coding agent" }) }), update ? (_jsx(Box, { marginTop: 1, children: _jsxs(Text, { bold: true, children: [symbols.up, " v", update.latest, " available \u00B7 /update"] }) })) : null, _jsx(Box, { marginTop: 1, width: width, flexShrink: 0, children: _jsx(InputBox, { value: input, cursor: cursor, placeholder: "Ask weocode to build something\u2026" }) }), _jsx(Box, { marginTop: 1, children: _jsx(KeyHints, { items: [
                                 ["enter", "send"],
                                 ["shift+enter", "newline"],
                                 ["ctrl+w", "settings"],
@@ -128,6 +130,10 @@ export function App({ initialConfig, cwd }) {
     const [live, setLive] = useState(EMPTY_LIVE);
     const liveRef = useRef({ text: "", reasoning: "", tool: null });
     const flushTimerRef = useRef(null);
+    const [updateInfo, setUpdateInfo] = useState(null);
+    const [updateProgress, setUpdateProgress] = useState(null);
+    const updateCheckedRef = useRef(false);
+    const updatingRef = useRef(false);
     const active = config ? getActiveConfig(config) : null;
     const viewportRef = useRef(null);
     const contentRef = useRef(null);
@@ -160,6 +166,19 @@ export function App({ initialConfig, cwd }) {
         pendingHistoryRef.current = stored.messages;
         setScrollRequest(Number.POSITIVE_INFINITY);
     }, [config, cwd]);
+    useEffect(() => {
+        if (updateCheckedRef.current || !config || !isConfigUsable(config))
+            return;
+        updateCheckedRef.current = true;
+        let cancelled = false;
+        void checkForUpdate().then((info) => {
+            if (!cancelled && info?.available)
+                setUpdateInfo(info);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [config]);
     const askPermission = useCallback((request) => {
         return new Promise((resolve) => {
             permissionRef.current = { resolve };
@@ -537,6 +556,49 @@ export function App({ initialConfig, cwd }) {
             });
         }
     }
+    async function runUpdate() {
+        if (busyRef.current || permissionRef.current || updatingRef.current)
+            return;
+        updatingRef.current = true;
+        try {
+            let info = updateInfo;
+            if (!info) {
+                setUpdateProgress("Checking for updates…");
+                info = await checkForUpdate();
+                if (!info) {
+                    addItem({
+                        kind: "error",
+                        message: "Could not check for updates.",
+                        hint: "Check your connection, or reinstall with the command from the README.",
+                    });
+                    return;
+                }
+                if (info.available)
+                    setUpdateInfo(info);
+            }
+            if (!info.available) {
+                addItem({ kind: "notice", text: `weocode v${VERSION} is up to date.` });
+                return;
+            }
+            addItem({ kind: "info", text: `Updating weocode to v${info.latest}…` });
+            const result = await runSelfUpdate((message) => setUpdateProgress(message));
+            if (result.ok) {
+                setUpdateInfo(null);
+                addItem({ kind: "notice", text: result.message });
+            }
+            else {
+                addItem({
+                    kind: "error",
+                    message: result.message,
+                    hint: "If the running install cannot be replaced, reinstall with the one-line command from the README.",
+                });
+            }
+        }
+        finally {
+            setUpdateProgress(null);
+            updatingRef.current = false;
+        }
+    }
     function handleCommand(raw) {
         const [name, ...rest] = raw.slice(1).trim().split(/\s+/);
         const argument = rest.join(" ").trim();
@@ -561,6 +623,9 @@ export function App({ initialConfig, cwd }) {
                 break;
             case "settings":
                 openSettings("menu");
+                break;
+            case "update":
+                void runUpdate();
                 break;
             case "sessions":
                 openSettings("sessions");
@@ -797,7 +862,7 @@ export function App({ initialConfig, cwd }) {
         return (_jsxs(Box, { paddingX: 1, children: [_jsx(Text, { bold: true, children: "weocode" }), _jsx(Text, { dimColor: true, children: " \u2014 no configuration. Run `weocode setup`." })] }));
     }
     if (messages.length === 0 && !busy && !permission) {
-        return (_jsx(LandingScreen, { active: active, columns: columns, rows: rows, input: input, cursor: cursor }));
+        return (_jsx(LandingScreen, { active: active, columns: columns, rows: rows, input: input, cursor: cursor, update: updateInfo }));
     }
     const activity = stopping
         ? "stopping"
@@ -816,9 +881,9 @@ export function App({ initialConfig, cwd }) {
         : busy
             ? `esc stop · ctrl+c abort${scrollHint}`
             : `enter send · shift+enter newline · ctrl+w settings${scrollHint}`;
-    return (_jsxs(Box, { flexDirection: "column", height: rows, width: "100%", children: [_jsxs(Box, { paddingX: 2, justifyContent: "space-between", flexShrink: 0, children: [_jsx(Text, { bold: true, children: "weocode" }), _jsx(Text, { dimColor: true, children: singleLine(cwd, Math.max(12, columns - 16)) })] }), _jsx(Box, { ref: viewportRef, flexGrow: 1, minHeight: 0, overflow: "hidden", contentOffsetY: scrollTop, flexDirection: "column", children: _jsxs(Box, { ref: contentRef, flexDirection: "column", flexShrink: 0, paddingX: 2, children: [messages.length > visibleMessages.length ? (_jsx(Box, { marginTop: 1, children: _jsxs(Text, { dimColor: true, children: [symbols.ellipsis, " ", messages.length - visibleMessages.length, " earlier messages are hidden"] }) })) : null, visibleMessages.map((item) => (_jsx(ItemView, { item: item }, item.id))), permission ? null : _jsx(LiveArea, { live: live })] }) }), permission ? (_jsx(Box, { paddingX: 2, flexShrink: 0, children: _jsx(PermissionPanel, { request: permission }) })) : null, busy && !permission ? (_jsxs(Box, { paddingX: 2, flexShrink: 0, children: [_jsx(Spinner, {}), _jsxs(Text, { dimColor: true, children: [" ", activity, "\u2026 "] }), _jsx(Elapsed, { startedAt: turnStartedAt })] })) : null, _jsx(Box, { paddingX: 2, marginTop: permission || busy ? 0 : 1, flexShrink: 0, children: _jsx(InputBox, { value: input, cursor: cursor, placeholder: permission
+    return (_jsxs(Box, { flexDirection: "column", height: rows, width: "100%", children: [_jsxs(Box, { paddingX: 2, justifyContent: "space-between", flexShrink: 0, children: [_jsx(Text, { bold: true, children: "weocode" }), _jsx(Text, { dimColor: true, children: singleLine(cwd, Math.max(12, columns - 16)) })] }), _jsx(Box, { ref: viewportRef, flexGrow: 1, minHeight: 0, overflow: "hidden", contentOffsetY: scrollTop, flexDirection: "column", children: _jsxs(Box, { ref: contentRef, flexDirection: "column", flexShrink: 0, paddingX: 2, children: [messages.length > visibleMessages.length ? (_jsx(Box, { marginTop: 1, children: _jsxs(Text, { dimColor: true, children: [symbols.ellipsis, " ", messages.length - visibleMessages.length, " earlier messages are hidden"] }) })) : null, visibleMessages.map((item) => (_jsx(ItemView, { item: item }, item.id))), permission ? null : _jsx(LiveArea, { live: live })] }) }), permission ? (_jsx(Box, { paddingX: 2, flexShrink: 0, children: _jsx(PermissionPanel, { request: permission }) })) : null, busy && !permission ? (_jsxs(Box, { paddingX: 2, flexShrink: 0, children: [_jsx(Spinner, {}), _jsxs(Text, { dimColor: true, children: [" ", activity, "\u2026 "] }), _jsx(Elapsed, { startedAt: turnStartedAt })] })) : null, updateProgress ? (_jsxs(Box, { paddingX: 2, flexShrink: 0, children: [_jsx(Spinner, {}), _jsxs(Text, { dimColor: true, children: [" ", updateProgress] })] })) : null, _jsx(Box, { paddingX: 2, marginTop: permission || busy ? 0 : 1, flexShrink: 0, children: _jsx(InputBox, { value: input, cursor: cursor, placeholder: permission
                         ? "waiting for permission…"
                         : busy
                             ? "weocode is working… (esc to stop)"
-                            : "Ask weocode to build something…", disabled: Boolean(permission) }) }), _jsxs(Box, { paddingX: 2, justifyContent: "space-between", flexShrink: 0, children: [_jsx(Text, { dimColor: true, children: hints }), columns >= 100 ? (_jsxs(Text, { dimColor: true, children: [active.providerName, " \u00B7 ", singleLine(active.model, 24), " \u00B7 v", VERSION] })) : (_jsxs(Text, { dimColor: true, children: ["v", VERSION] }))] })] }));
+                            : "Ask weocode to build something…", disabled: Boolean(permission) }) }), _jsxs(Box, { paddingX: 2, justifyContent: "space-between", flexShrink: 0, children: [_jsx(Text, { dimColor: true, children: hints }), columns >= 100 ? (_jsxs(Text, { dimColor: true, children: [updateInfo ? (_jsxs(Text, { bold: true, children: [symbols.up, " v", updateInfo.latest, " \u00B7 /update \u00B7", " "] })) : null, active.providerName, " \u00B7 ", singleLine(active.model, 24), " \u00B7 v", VERSION] })) : (_jsx(Text, { dimColor: true, children: updateInfo ? (_jsxs(Text, { bold: true, children: [symbols.up, " v", updateInfo.latest, " \u00B7 /update"] })) : (_jsxs(Text, { children: ["v", VERSION] })) }))] })] }));
 }
