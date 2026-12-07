@@ -169,6 +169,15 @@ export const editTool = {
                 count = crlfCount;
             }
         }
+        else if (count === 0 && !original.includes("\r\n") && oldString.includes("\r\n")) {
+            const lfNeedle = oldString.replace(/\r\n/g, "\n");
+            const lfCount = original.split(lfNeedle).length - 1;
+            if (lfCount > 0) {
+                needle = lfNeedle;
+                replacement = newString.replace(/\r\n/g, "\n");
+                count = lfCount;
+            }
+        }
         if (count === 0) {
             return errorResult(`oldString was not found in ${shown}. Read the file again and copy the exact text, including indentation.`);
         }
@@ -177,7 +186,9 @@ export const editTool = {
         }
         const updated = replaceAll
             ? original.split(needle).join(replacement)
-            : original.replace(needle, replacement);
+            // Use a function replacement so `$&`, `$1`, `$$` in model-provided text
+            // are inserted literally instead of being treated as replacement patterns.
+            : original.replace(needle, () => replacement);
         try {
             await fsp.writeFile(abs, updated, "utf8");
         }

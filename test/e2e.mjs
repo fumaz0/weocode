@@ -6,6 +6,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import assert from "node:assert/strict";
 import { isSafeBashCommand } from "../dist/tools/safety.js";
+import { editTool } from "../dist/tools/files.js";
 import { loadInstructions } from "../dist/instructions.js";
 import { compactMessages } from "../dist/context.js";
 import { parseWheelEvents } from "../dist/tui/mouse.js";
@@ -286,6 +287,30 @@ await check("edit tool", async () => {
   assert.equal(result.code, 0, result.stderr);
   assert.match(result.stdout, /Edited edit-me\.txt/);
   assert.equal(fs.readFileSync(path.join(project, "edit-me.txt"), "utf8"), "alpha\ngamma\n");
+});
+
+await check("edit keeps $ patterns literal and tolerates CRLF", async () => {
+  const project = path.join(root, "edit-literal");
+  fs.mkdirSync(project, { recursive: true });
+  const ctx = { cwd: project, signal: new AbortController().signal };
+
+  const literal = path.join(project, "literal.txt");
+  fs.writeFileSync(literal, "const a = 1;\n");
+  const literalResult = await editTool.execute(
+    { filePath: "literal.txt", oldString: "const a = 1;", newString: "const a = '$&$1$$';" },
+    ctx,
+  );
+  assert.match(literalResult.content, /Edited literal\.txt/);
+  assert.equal(fs.readFileSync(literal, "utf8"), "const a = '$&$1$$';\n");
+
+  const crlf = path.join(project, "crlf.txt");
+  fs.writeFileSync(crlf, "alpha\nbeta\n");
+  const crlfResult = await editTool.execute(
+    { filePath: "crlf.txt", oldString: "alpha\r\nbeta", newString: "alpha\r\ngamma" },
+    ctx,
+  );
+  assert.match(crlfResult.content, /Edited crlf\.txt/);
+  assert.equal(fs.readFileSync(crlf, "utf8"), "alpha\ngamma\n");
 });
 
 await check("search tools (glob, grep, list)", async () => {
