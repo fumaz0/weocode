@@ -25,6 +25,89 @@ import {
 const READ_CHAR_LIMIT = 120_000;
 const READ_FILE_LIMIT = 5 * 1024 * 1024;
 
+function leadingIndent(line: string): string {
+  return /^[ \t]*/.exec(line)?.[0] ?? "";
+}
+
+function reindent(text: string, fromIndent: string, toIndent: string): string {
+  if (fromIndent === toIndent) return text;
+  const lines = text.split("\n");
+  if (!fromIndent) {
+    // The model omitted the leading indentation. Restore it on the first
+    // non-empty line and leave inner lines alone so we do not over-indent.
+    const index = lines.findIndex((line) => line.trim() !== "");
+    if (index !== -1) lines[index] = toIndent + lines[index];
+    return lines.join("\n");
+  }
+  return lines
+    .map((line) => {
+      if (line.trim() === "") return line;
+      return line.startsWith(fromIndent) ? toIndent + line.slice(fromIndent.length) : line;
+    })
+    .join("\n");
+}
+
+interface LooseMatch {
+  text: string;
+  replacement: string;
+}
+
+/**
+ * Match a block while tolerating differences in indentation and trailing
+ * whitespace, which models routinely get slightly wrong. Returns null unless
+ * the block matches exactly one place.
+ */
+function findLooseMatch(
+  original: string,
+  oldString: string,
+  newString: string,
+): LooseMatch | "ambiguous" | null {
+  const fileLines = original.split("\n");
+  const oldLines = oldString.split("\n");
+  const key = (line: string): string => line.replace(/\r$/, "").trim();
+
+  const variants: string[][] = [oldLines];
+  // If the model added a trailing newline that the file does not have, retry
+  // without the final empty line.
+  if (oldLines.length > 1 && oldLines[oldLines.length - 1] === "") {
+    variants.push(oldLines.slice(0, -1));
+  }
+
+  for (const variant of variants) {
+    if (variant.length === 0) continue;
+    const keys = variant.map(key);
+    let start = -1;
+    let matches = 0;
+    for (let i = 0; i + keys.length <= fileLines.length; i += 1) {
+      let ok = true;
+      for (let j = 0; j < keys.length; j += 1) {
+        if (key(fileLines[i + j] ?? "") !== keys[j]) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) {
+        matches += 1;
+        start = i;
+        if (matches > 1) break;
+      }
+    }
+    if (matches === 0) continue;
+    if (matches > 1) return "ambiguous";
+
+    const end = start + variant.length;
+    const text = fileLines.slice(start, end).join("\n");
+    const oldIndent = leadingIndent(oldLines[0] ?? "");
+    const fileIndent = leadingIndent(fileLines[start] ?? "");
+    let replacement = reindent(newString, oldIndent, fileIndent);
+    if (variant.length < oldLines.length) {
+      replacement = replacement.replace(/\r?\n$/, "");
+    }
+    return { text, replacement };
+  }
+  return null;
+}
+
 function diffLines(oldText: string, newText: string, maxLines = 60): string {
   const oldLines = oldText.split("\n");
   const newLines = newText.split("\n");
@@ -163,11 +246,11 @@ export const writeTool: Tool = {
 export const editTool: Tool = {
   name: "edit",
   description:
-    "Replace an exact string in an existing file. oldString must match exactly once unless replaceAll is true. Include enough surrounding context to make the match unique. Preserve indentation exactly.",
+    "Replace a string in an existing file. Matching is exact first; if that fails, differences in indentation and trailing whitespace are tolerated. oldString must match exactly once unless replaceAll is true. Include enough surrounding context to make the match unique.",
   parameters: schema(
     {
       filePath: stringProp("Path to the file, relative to the project root or absolute."),
-      oldString: stringProp("Exact text to replace."),
+      oldString: stringProp("Text to replace. Exact match is preferred."),
       newString: stringProp("Replacement text. Use an empty string to delete."),
       replaceAll: booleanProp("Replace every occurrence instead of requiring a unique match."),
     },
@@ -208,6 +291,21 @@ export const editTool: Tool = {
         count = lfCount;
       }
     }
+    let fuzzy = false;
+    if (count === 0) {
+      const loose = findLooseMatch(original, oldString, newString);
+      if (loose === "ambiguous") {
+        return errorResult(
+          `oldString matches multiple places in ${shown} after normalizing whitespace. Add more surrounding context or pass replaceAll=true.`,
+        );
+      }
+      if (loose) {
+        needle = loose.text;
+        replacement = loose.replacement;
+        count = original.split(needle).length - 1;
+        fuzzy = true;
+      }
+    }
     if (count === 0) {
       return errorResult(
         `oldString was not found in ${shown}. Read the file again and copy the exact text, including indentation.`,
@@ -230,7 +328,7 @@ export const editTool: Tool = {
     }
     const diff = diffLines(original, updated);
     return {
-      content: `Edited ${shown} (${count} replacement${count === 1 ? "" : "s"}).`,
+      content: `Edited ${shown} (${count} replacement${count === 1 ? "" : "s"}${fuzzy ? ", whitespace-normalized match" : ""}).`,
       display: diff,
     };
   },

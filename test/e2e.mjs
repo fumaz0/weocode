@@ -313,6 +313,52 @@ await check("edit keeps $ patterns literal and tolerates CRLF", async () => {
   assert.equal(fs.readFileSync(crlf, "utf8"), "alpha\ngamma\n");
 });
 
+await check("edit tolerates indentation and trailing whitespace", async () => {
+  const project = path.join(root, "edit-fuzzy");
+  fs.mkdirSync(project, { recursive: true });
+  const ctx = { cwd: project, signal: new AbortController().signal };
+
+  const nested = path.join(project, "nested.ts");
+  fs.writeFileSync(nested, "function f() {\n    if (x) {\n        return 1;\n    }\n}\n");
+  const nestedResult = await editTool.execute(
+    {
+      filePath: "nested.ts",
+      oldString: "  if (x) {\n      return 1;\n  }",
+      newString: "  if (x) {\n      return 2;\n  }",
+    },
+    ctx,
+  );
+  assert.match(nestedResult.content, /whitespace-normalized/);
+  assert.equal(
+    fs.readFileSync(nested, "utf8"),
+    "function f() {\n    if (x) {\n        return 2;\n    }\n}\n",
+  );
+
+  const trailing = path.join(project, "trailing.ts");
+  fs.writeFileSync(trailing, "const x = 1;   \n");
+  const trailingResult = await editTool.execute(
+    { filePath: "trailing.ts", oldString: "const x = 1;\n", newString: "const x = 2;\n" },
+    ctx,
+  );
+  assert.match(trailingResult.content, /Edited trailing\.ts/);
+  assert.equal(fs.readFileSync(trailing, "utf8"), "const x = 2;\n");
+});
+
+await check("edit rejects ambiguous normalized matches", async () => {
+  const project = path.join(root, "edit-ambiguous");
+  fs.mkdirSync(project, { recursive: true });
+  const file = path.join(project, "dup.txt");
+  fs.writeFileSync(file, "  a\n  b\n  a\n  b\n");
+  const ctx = { cwd: project, signal: new AbortController().signal };
+  const result = await editTool.execute(
+    { filePath: "dup.txt", oldString: "a\nb", newString: "c" },
+    ctx,
+  );
+  assert.equal(result.isError, true);
+  assert.match(result.content, /multiple places/);
+  assert.equal(fs.readFileSync(file, "utf8"), "  a\n  b\n  a\n  b\n");
+});
+
 await check("search tools (glob, grep, list)", async () => {
   const project = path.join(root, "search");
   const home = path.join(root, "home-search");
